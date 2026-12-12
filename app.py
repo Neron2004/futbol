@@ -11,7 +11,6 @@ st.set_page_config(
     layout="centered",
 )
 
-# --- ESTILO CSS TIPO APP MÓVIL DEPORTIVA (DARK + LIME) ---
 st.markdown(
     """
     <style>
@@ -66,22 +65,15 @@ st.markdown(
         object-fit: cover;
         background: #1e2529;
     }
-    .matches-container {
-        background-color: #161c1f;
-        border-radius: 16px;
-        padding: 4px 14px;
-        border: 1px solid #20282d;
-        margin-bottom: 16px;
-    }
     .match-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 14px 0;
-        border-bottom: 1px solid #222a2f;
-    }
-    .match-row:last-child {
-        border-bottom: none;
+        background-color: #161c1f;
+        border: 1px solid #222a2f;
+        border-radius: 14px;
+        padding: 14px 16px;
+        margin-bottom: 10px;
     }
     .match-left {
         display: flex;
@@ -170,12 +162,21 @@ st.markdown(
         font-weight: 600;
         color: #94a3b8;
     }
-    /* Botones de fecha estilo píldora */
-    div[data-testid="stHorizontalBlock"] button {
+    div[data-testid="stButton"] > button[kind="secondary"] {
+        background-color: #161c1f !important;
+        color: #cbd5e1 !important;
+        border: 1px solid #263036 !important;
         border-radius: 12px !important;
         font-weight: 700 !important;
         font-size: 12px !important;
-        border: 1px solid #263036 !important;
+    }
+    div[data-testid="stButton"] > button[kind="primary"] {
+        background-color: #a3e635 !important;
+        color: #0d1113 !important;
+        border: 1px solid #bef264 !important;
+        border-radius: 12px !important;
+        font-weight: 800 !important;
+        font-size: 12px !important;
     }
     </style>
     """,
@@ -209,7 +210,6 @@ def get_default_token() -> str:
 
 @st.cache_data(ttl=1800)
 def fetch_matches_window(token: str, date_from: str, date_to: str) -> list[dict]:
-    """Obtiene partidos de todas las ligas gratuitas en una ventana de fechas (1 sola petición)."""
     headers = {"X-Auth-Token": token.strip()}
     url = f"{BASE_URL}/matches"
     params = {
@@ -228,7 +228,6 @@ def fetch_matches_window(token: str, date_from: str, date_to: str) -> list[dict]
 
 @st.cache_data(ttl=3600)
 def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
-    """Descarga resultados finalizados de una liga para entrenar las tasas de Poisson."""
     headers = {"X-Auth-Token": token.strip()}
     url = f"{BASE_URL}/competitions/{comp_code}/matches"
     resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=15)
@@ -246,7 +245,6 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
 
 
 def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goals: int = 6):
-    """Calcula probabilidades de Poisson y elige el mercado con mejor confianza (72%–88%)."""
     if df.empty:
         lam_h, lam_a = 1.35, 1.15
     else:
@@ -271,7 +269,6 @@ def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goal
     p_draw = float(np.trace(mat))
     p_away = float(np.triu(mat, 1).sum())
 
-    # Probabilidades totales de goles
     tot_goals = np.add.outer(r, r)
     p_over_15 = float(mat[tot_goals > 1.5].sum())
     p_under_35 = float(mat[tot_goals < 3.5].sum())
@@ -286,7 +283,6 @@ def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goal
         "MENOS 4.5": p_under_45,
     }
 
-    # Elegir mercado principal equilibrado entre 72% y 88% (similar a las cuotas 1.15 - 1.38)
     candidates = {k: v for k, v in markets.items() if 0.72 <= v <= 0.88}
     if candidates:
         best_mkt = max(candidates, key=candidates.get)
@@ -316,7 +312,6 @@ def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goal
     }
 
 
-# --- BARRA LATERAL ---
 with st.sidebar:
     st.header("Configuración")
     api_token = st.text_input(
@@ -331,14 +326,8 @@ with st.sidebar:
         format_func=lambda c: COMPETITIONS[c][0],
     )
 
-# --- ENCABEZADO SUPERIOR ESTILO BULLET ---
 st.markdown(
-    """
-    <div class="bullet-header">
-        <div class="bullet-title">☰ &nbsp; BULLET</div>
-        <div class="bullet-badge-sub">POISSON AI • 12 LIGAS</div>
-    </div>
-    """,
+    '<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • 12 LIGAS</div></div>',
     unsafe_allow_html=True,
 )
 
@@ -346,26 +335,29 @@ if not api_token:
     st.warning("Configura tu API Token en Secrets o ingrésalo en la barra lateral.")
     st.stop()
 
-# --- SELECTOR DE DÍAS (AYER, HOY, MAÑANA, +2, +3) ---
 DAYS_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
 today_utc = datetime.now(timezone.utc).date()
 date_options = [today_utc + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
 
 if "selected_day_idx" not in st.session_state:
-    st.session_state.selected_day_idx = 1  # HOY por defecto
+    st.session_state.selected_day_idx = 1
 if "only_live" not in st.session_state:
     st.session_state.only_live = False
 
 cols_days = st.columns(5)
 for idx, d in enumerate(date_options):
     label = "HOY" if d == today_utc else f"{DAYS_ES[d.weekday()]} {d.day}"
-    btn_type = "primary" if (st.session_state.selected_day_idx == idx and not st.session_state.only_live) else "secondary"
-    if cols_days[idx].button(label, key=f"day_{idx}", use_container_width=True, type=btn_type):
+    is_active = st.session_state.selected_day_idx == idx and not st.session_state.only_live
+    if cols_days[idx].button(
+        label,
+        key=f"day_{idx}",
+        use_container_width=True,
+        type="primary" if is_active else "secondary",
+    ):
         st.session_state.selected_day_idx = idx
         st.session_state.only_live = False
         st.rerun()
 
-# Descargar partidos de toda la ventana de 5 días en 1 sola llamada
 try:
     all_matches = fetch_matches_window(
         api_token,
@@ -380,16 +372,14 @@ live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED
 
 col_live, _ = st.columns([1.4, 3.6])
 with col_live:
-    live_label = f"🟠 LIVE {len(live_matches)}"
     if st.button(
-        live_label,
+        f"🟠 LIVE {len(live_matches)}",
         use_container_width=True,
         type="primary" if st.session_state.only_live else "secondary",
     ):
         st.session_state.only_live = not st.session_state.only_live
         st.rerun()
 
-# Filtrar por día o LIVE y por ligas elegidas
 chosen_date = date_options[st.session_state.selected_day_idx].isoformat()
 filtered = []
 for m in all_matches:
@@ -404,10 +394,9 @@ for m in all_matches:
             filtered.append(m)
 
 if not filtered:
-    st.info("No hay partidos programados para este filtro/fecha. Prueba otro día arriba o activa más ligas en la barra lateral.")
+    st.info("No hay partidos para este filtro/fecha. Prueba otro día arriba o selecciona más ligas.")
     st.stop()
 
-# Agrupar partidos por competición
 grouped: dict[str, list[dict]] = {}
 for m in filtered:
     code = m.get("competition", {}).get("code", "OTHER")
@@ -422,17 +411,11 @@ for comp_code, matches_list in grouped.items():
     flag_url = matches_list[0].get("area", {}).get("flag") or default_flag
 
     st.markdown(
-        f"""
-        <div class="league-header">
-            <img src="{flag_url}" class="league-flag" onerror="this.style.display='none'"/>
-            <span>{comp_title}</span>
-        </div>
-        """,
+        f'<div class="league-header"><img src="{flag_url}" class="league-flag" onerror="this.style.display=\'none\'"/><span>{comp_title}</span></div>',
         unsafe_allow_html=True,
     )
 
     df_hist = fetch_finished_by_comp(comp_code, api_token)
-    cards_html = ['<div class="matches-container">']
 
     for m in matches_list:
         home_obj = m.get("homeTeam", {})
@@ -459,39 +442,28 @@ for comp_code, matches_list in grouped.items():
         filled_stars = "★" * pick["stars"]
         empty_stars = "★" * (5 - pick["stars"])
 
-        cards_html.append(
-            f"""
-            <div class="match-row">
-                <div class="match-left">
-                    <span class="match-star">☆</span>
-                    <span class="{time_class}">{time_display}</span>
-                    <div class="teams-col">
-                        <div class="team-line">
-                            <img src="{home_crest}" class="team-crest" onerror="this.style.display='none'"/>
-                            <span>{home_name}</span>
-                        </div>
-                        <div class="team-line">
-                            <img src="{away_crest}" class="team-crest" onerror="this.style.display='none'"/>
-                            <span>{away_name}</span>
-                        </div>
-                    </div>
-                </div>
-                <div class="match-right">
-                    <div class="stars-row">{filled_stars}<span class="stars-dim">{empty_stars}</span></div>
-                    <div class="pick-box">
-                        <div class="pick-market">{pick["market"]}</div>
-                        <div class="pick-odds">{pick["odds"]:.2f}</div>
-                        <div class="pick-prob">{pick["prob"] * 100:.0f}%</div>
-                    </div>
-                </div>
-            </div>
-            """
+        card_html = (
+            f'<div class="match-row">'
+            f'<div class="match-left">'
+            f'<span class="match-star">☆</span>'
+            f'<span class="{time_class}">{time_display}</span>'
+            f'<div class="teams-col">'
+            f'<div class="team-line"><img src="{home_crest}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{home_name}</span></div>'
+            f'<div class="team-line"><img src="{away_crest}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{away_name}</span></div>'
+            f'</div>'
+            f'</div>'
+            f'<div class="match-right">'
+            f'<div class="stars-row">{filled_stars}<span class="stars-dim">{empty_stars}</span></div>'
+            f'<div class="pick-box">'
+            f'<div class="pick-market">{pick["market"]}</div>'
+            f'<div class="pick-odds">{pick["odds"]:.2f}</div>'
+            f'<div class="pick-prob">{pick["prob"] * 100:.0f}%</div>'
+            f'</div>'
+            f'</div>'
+            f'</div>'
         )
+        st.markdown(card_html, unsafe_allow_html=True)
 
-    cards_html.append("</div>")
-    st.markdown("".join(cards_html), unsafe_allow_html=True)
-
-# --- DETALLE DE MATRIZ POISSON PARA CUALQUIER PARTIDO LISTADO ---
 with st.expander("📊 Ver matriz de marcadores exactos de un partido"):
     selected_detail = st.selectbox("Selecciona un encuentro", list(match_details_map.keys()))
     h_n, a_n, info = match_details_map[selected_detail]
