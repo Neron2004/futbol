@@ -356,7 +356,9 @@ def analyze_match_poisson(
     closeness = 1.0 - min(abs(lam_h - lam_a) / 2.5, 1.0)
     cup_card_boost = 0.35 if is_cup else 0.0
     exp_corners = float(np.clip(7.6 + exp_total_goals * 0.95 + closeness * 1.1, 6.5, 13.5))
-    exp_cards = float(np.clip(3.4 + closeness * 1.35 + (exp_total_goals - 2.2) * 0.25 + cup_card_boost, 2.5, 7.2))
+    exp_cards = float(
+        np.clip(3.4 + closeness * 1.35 + (exp_total_goals - 2.2) * 0.25 + cup_card_boost, 2.5, 7.2)
+    )
 
     markets = {
         "1X": p_home + p_draw,
@@ -372,4 +374,45 @@ def analyze_match_poisson(
     if candidates:
         best_mkt = max(candidates, key=candidates.get)
     else:
-        best_mkt = min(markets, key=lambda k: abs(markets
+        best_mkt = min(markets, key=lambda k: abs(markets[k] - 0.76))
+
+    prob = float(np.clip(markets[best_mkt], 0.50, 0.93))
+    fair_odds = 1.0 / prob
+
+    if prob >= 0.82:
+        stars = 5
+    elif prob >= 0.74:
+        stars = 4
+    elif prob >= 0.66:
+        stars = 3
+    else:
+        stars = 2
+
+    flat_idx = np.argsort(mat.ravel())[::-1][:3]
+    top_scores = []
+    for idx in flat_idx:
+        gi, gj = divmod(int(idx), max_goals + 1)
+        top_scores.append((f"{gi}-{gj}", float(mat[gi, gj]) * 100))
+
+    return {
+        "market": best_mkt,
+        "odds": fair_odds,
+        "prob": prob,
+        "stars": stars,
+        "lam_h": lam_h,
+        "lam_a": lam_a,
+        "exp_total_goals": exp_total_goals,
+        "p_over_15": p_over_15,
+        "p_over_25": p_over_25,
+        "p_under_35": p_under_35,
+        "p_btts": p_btts,
+        "p_home_scores": p_home_scores,
+        "p_away_scores": p_away_scores,
+        "exp_corners": exp_corners,
+        "exp_cards": exp_cards,
+        "top_scores": top_scores,
+        "matrix": mat,
+    }
+
+
+if "
