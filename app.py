@@ -1,4 +1,8 @@
 from datetime import datetime, timedelta, timezone
+import html
+import time
+from zoneinfo import ZoneInfo
+
 import numpy as np
 import pandas as pd
 import requests
@@ -10,6 +14,8 @@ st.set_page_config(
     page_icon="⚽",
     layout="centered",
 )
+
+LOCAL_TZ = ZoneInfo("America/Tegucigalpa")
 
 st.markdown(
     """
@@ -82,15 +88,11 @@ st.markdown(
         flex: 1;
         min-width: 0;
     }
-    .match-star {
-        color: #64748b;
-        font-size: 15px;
-    }
     .match-time {
         font-size: 13px;
         font-weight: 600;
         color: #cbd5e1;
-        min-width: 44px;
+        min-width: 48px;
         text-align: center;
     }
     .match-time.live {
@@ -141,7 +143,7 @@ st.markdown(
         border: 1px solid #3f5724;
         border-radius: 10px;
         padding: 6px 12px;
-        min-width: 96px;
+        min-width: 104px;
         text-align: center;
     }
     .pick-market {
@@ -161,6 +163,20 @@ st.markdown(
         font-size: 11px;
         font-weight: 600;
         color: #94a3b8;
+    }
+    .mini-stats {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+        font-size: 11px;
+        color: #94a3b8;
+    }
+    .mini-pill {
+        background: #1c2428;
+        border: 1px solid #29343a;
+        border-radius: 8px;
+        padding: 2px 7px;
     }
     div[data-testid="stButton"] > button[kind="secondary"] {
         background-color: #161c1f !important;
@@ -194,10 +210,14 @@ COMPETITIONS = {
     "PPL": ("PORTUGAL • PRIMEIRA LIGA", "https://crests.football-data.org/765.svg"),
     "BSA": ("BRASIL • BRASILEIRÃO SÉRIE A", "https://crests.football-data.org/764.svg"),
     "CL": ("EUROPA • CHAMPIONS LEAGUE", "https://crests.football-data.org/CL.png"),
+    "CLI": ("SUDAMÉRICA • COPA LIBERTADORES", "https://crests.football-data.org/CLI.png"),
+    "CS": ("SUDAMÉRICA • COPA SUDAMERICANA", "https://crests.football-data.org/CS.png"),
+    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg"),
     "EC": ("EUROPA • EUROCOPA", "https://crests.football-data.org/EUR.svg"),
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
+DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "BSA"]
 BASE_URL = "https://api.football-data.org/v4"
 
 
@@ -206,6 +226,18 @@ def get_default_token() -> str:
         return st.secrets.get("FOOTBALL_DATA_API_KEY", "")
     except Exception:
         return ""
+
+
+def parse_local_dt(utc_str: str) -> datetime | None:
+    if not utc_str:
+        return None
+    try:
+        dt_utc = datetime.fromisoformat(utc_str.replace("Z", "+00:00"))
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        return dt_utc.astimezone(LOCAL_TZ)
+    except ValueError:
+        return None
 
 
 @st.cache_data(ttl=1800)
@@ -231,6 +263,9 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
     headers = {"X-Auth-Token": token.strip()}
     url = f"{BASE_URL}/competitions/{comp_code}/matches"
     resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=15)
+    if resp.status_code == 429:
+        time.sleep(6)
+        resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=15)
     if resp.status_code != 200:
         return pd.DataFrame()
     rows = []
@@ -240,26 +275,50 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
         hn = m.get("homeTeam", {}).get("name")
         an = m.get("awayTeam", {}).get("name")
         if hg is not None and ag is not None and hn and an:
-            rows.append({"home": hn, "away": an, "home_goals": int(hg), "away_goals": int(ag)})
+            rows.append(
+                {
+                    "home": hn,
+                    "away": an,
+                    "home_goals": int(hg),
+                    "away_goals": int(ag),
+                }
+            )
     return pd.DataFrame(rows)
 
 
-def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goals: int = 6):
-    if df.empty:
-        lam_h, lam_a = 1.35, 1.15
+def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
+    if series.empty:
+        return 0.0
+    n = len(series)
+    weights = np.array([decay ** (n - 1 - i) for i in range(n)], dtype=float)
+    weights /= weights.sum()
+    return float(np.sum(series.to_numpy(dtype=float) * weights))
+
+
+def analyze_match_poisson(df: pd.DataFrame, home_team: str, away_team: str, max_goals: int = 6) -> dict:
+    if df.empty or len(df) < 5:
+        lam_h, lam_a = 1.40, 1.15
     else:
-        avg_h = max(0.2, df["home_goals"].mean())
-        avg_a = max(0.2, df["away_goals"].mean())
+        avg_h = max(0.3, weighted_mean(df["home_goals"]))
+        avg_a = max(0.3, weighted_mean(df["away_goals"]))
+
         hg = df[df["home"] == home_team]
         ag = df[df["away"] == away_team]
 
-        h_att = (hg["home_goals"].mean() / avg_h) if not hg.empty else 1.0
-        h_def = (hg["away_goals"].mean() / avg_a) if not hg.empty else 1.0
-        a_att = (ag["away_goals"].mean() / avg_a) if not ag.empty else 1.0
-        a_def = (ag["home_goals"].mean() / avg_h) if not ag.empty else 1.0
+        # Suavizado hacia 1.0 para evitar distorsiones por pocos partidos
+        prior_w = 3.0
+        raw_h_att = weighted_mean(hg["home_goals"]) / avg_h if not hg.empty else 1.0
+        raw_h_def = weighted_mean(hg["away_goals"]) / avg_a if not hg.empty else 1.0
+        raw_a_att = weighted_mean(ag["away_goals"]) / avg_a if not ag.empty else 1.0
+        raw_a_def = weighted_mean(ag["home_goals"]) / avg_h if not ag.empty else 1.0
 
-        lam_h = float(np.clip(h_att * a_def * avg_h, 0.25, 4.0))
-        lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 4.0))
+        h_att = (raw_h_att * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        h_def = (raw_h_def * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        a_att = (raw_a_att * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
+        a_def = (raw_a_def * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
+
+        lam_h = float(np.clip(h_att * a_def * avg_h, 0.25, 4.2))
+        lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 4.2))
 
     r = np.arange(0, max_goals + 1)
     mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
@@ -271,35 +330,53 @@ def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goal
 
     tot_goals = np.add.outer(r, r)
     p_over_15 = float(mat[tot_goals > 1.5].sum())
+    p_over_25 = float(mat[tot_goals > 2.5].sum())
     p_under_35 = float(mat[tot_goals < 3.5].sum())
-    p_under_45 = float(mat[tot_goals < 4.5].sum())
+
+    p_home_scores = float(1.0 - poisson.pmf(0, lam_h))
+    p_away_scores = float(1.0 - poisson.pmf(0, lam_a))
+    p_btts = p_home_scores * p_away_scores
+
+    # Estimación estadística de córners y tarjetas basada en ritmo de ataque y paridad
+    exp_total_goals = lam_h + lam_a
+    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.5, 1.0)
+    exp_corners = float(np.clip(7.6 + exp_total_goals * 0.95 + closeness * 1.1, 6.5, 13.5))
+    exp_cards = float(np.clip(3.4 + closeness * 1.35 + (exp_total_goals - 2.2) * 0.25, 2.5, 6.8))
 
     markets = {
         "1X": p_home + p_draw,
         "X2": p_away + p_draw,
         "12": p_home + p_away,
         "MÁS 1.5": p_over_15,
+        "MÁS 2.5": p_over_25,
         "MENOS 3.5": p_under_35,
-        "MENOS 4.5": p_under_45,
+        "BTTS SÍ": p_btts,
     }
 
-    candidates = {k: v for k, v in markets.items() if 0.72 <= v <= 0.88}
+    candidates = {k: v for k, v in markets.items() if 0.68 <= v <= 0.88}
     if candidates:
         best_mkt = max(candidates, key=candidates.get)
     else:
-        best_mkt = min(markets, key=lambda k: abs(markets[k] - 0.78))
+        best_mkt = min(markets, key=lambda k: abs(markets[k] - 0.76))
 
-    prob = float(np.clip(markets[best_mkt], 0.52, 0.92))
+    prob = float(np.clip(markets[best_mkt], 0.50, 0.93))
     fair_odds = 1.0 / prob
 
-    if prob >= 0.83:
+    if prob >= 0.82:
         stars = 5
-    elif prob >= 0.75:
+    elif prob >= 0.74:
         stars = 4
-    elif prob >= 0.67:
+    elif prob >= 0.66:
         stars = 3
     else:
         stars = 2
+
+    # Top 3 marcadores exactos
+    flat_idx = np.argsort(mat.ravel())[::-1][:3]
+    top_scores = []
+    for idx in flat_idx:
+        gi, gj = divmod(int(idx), max_goals + 1)
+        top_scores.append((f"{gi}-{gj}", float(mat[gi, gj]) * 100))
 
     return {
         "market": best_mkt,
@@ -308,9 +385,26 @@ def best_poisson_pick(df: pd.DataFrame, home_team: str, away_team: str, max_goal
         "stars": stars,
         "lam_h": lam_h,
         "lam_a": lam_a,
+        "exp_total_goals": exp_total_goals,
+        "p_over_15": p_over_15,
+        "p_over_25": p_over_25,
+        "p_under_35": p_under_35,
+        "p_btts": p_btts,
+        "p_home_scores": p_home_scores,
+        "p_away_scores": p_away_scores,
+        "exp_corners": exp_corners,
+        "exp_cards": exp_cards,
+        "top_scores": top_scores,
         "matrix": mat,
     }
 
+
+if "selected_leagues" not in st.session_state:
+    st.session_state.selected_leagues = DEFAULT_LEAGUES.copy()
+if "selected_day_idx" not in st.session_state:
+    st.session_state.selected_day_idx = 1
+if "only_live" not in st.session_state:
+    st.session_state.only_live = False
 
 with st.sidebar:
     st.header("Configuración")
@@ -319,15 +413,30 @@ with st.sidebar:
         value=get_default_token(),
         type="password",
     )
+
+    st.markdown("**Atajos de ligas**")
+    b1, b2, b3 = st.columns(3)
+    if b1.button("Todas", use_container_width=True):
+        st.session_state.selected_leagues = list(COMPETITIONS.keys())
+        st.rerun()
+    if b2.button("Top+CL", use_container_width=True):
+        st.session_state.selected_leagues = DEFAULT_LEAGUES.copy()
+        st.rerun()
+    if b3.button("Limpiar", use_container_width=True):
+        st.session_state.selected_leagues = []
+        st.rerun()
+
     selected_leagues = st.multiselect(
         "Filtrar ligas",
         options=list(COMPETITIONS.keys()),
-        default=["PL", "PD", "BL1", "SA", "FL1", "CL"],
+        key="selected_leagues",
         format_func=lambda c: COMPETITIONS[c][0],
     )
 
+    search_team = st.text_input("Buscar equipo", placeholder="Ej. Atlético, Al Nassr, Betis...")
+
 st.markdown(
-    '<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • 12 LIGAS</div></div>',
+    f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • {len(COMPETITIONS)} LIGAS</div></div>',
     unsafe_allow_html=True,
 )
 
@@ -335,18 +444,17 @@ if not api_token:
     st.warning("Configura tu API Token en Secrets o ingrésalo en la barra lateral.")
     st.stop()
 
-DAYS_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
-today_utc = datetime.now(timezone.utc).date()
-date_options = [today_utc + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
+if not selected_leagues:
+    st.info("No hay ligas seleccionadas. Elige al menos una en la barra lateral o pulsa **Todas** / **Top+CL**.")
+    st.stop()
 
-if "selected_day_idx" not in st.session_state:
-    st.session_state.selected_day_idx = 1
-if "only_live" not in st.session_state:
-    st.session_state.only_live = False
+DAYS_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
+today_local = datetime.now(LOCAL_TZ).date()
+date_options = [today_local + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
 
 cols_days = st.columns(5)
 for idx, d in enumerate(date_options):
-    label = "HOY" if d == today_utc else f"{DAYS_ES[d.weekday()]} {d.day}"
+    label = "HOY" if d == today_local else f"{DAYS_ES[d.weekday()]} {d.day}"
     is_active = st.session_state.selected_day_idx == idx and not st.session_state.only_live
     if cols_days[idx].button(
         label,
@@ -361,8 +469,8 @@ for idx, d in enumerate(date_options):
 try:
     all_matches = fetch_matches_window(
         api_token,
-        date_options[0].isoformat(),
-        date_options[-1].isoformat(),
+        (date_options[0] - timedelta(days=1)).isoformat(),
+        (date_options[-1] + timedelta(days=1)).isoformat(),
     )
 except Exception as exc:
     st.error(f"Error al cargar partidos: {exc}")
@@ -380,21 +488,33 @@ with col_live:
         st.session_state.only_live = not st.session_state.only_live
         st.rerun()
 
-chosen_date = date_options[st.session_state.selected_day_idx].isoformat()
+chosen_date = date_options[st.session_state.selected_day_idx]
+query = search_team.strip().lower()
+
 filtered = []
 for m in all_matches:
     comp_code = m.get("competition", {}).get("code")
-    if selected_leagues and comp_code not in selected_leagues:
+    if comp_code not in selected_leagues:
         continue
+
+    local_dt = parse_local_dt(m.get("utcDate", ""))
     if st.session_state.only_live:
-        if m.get("status") in ("IN_PLAY", "PAUSED"):
-            filtered.append(m)
+        if m.get("status") not in ("IN_PLAY", "PAUSED"):
+            continue
     else:
-        if m.get("utcDate", "").startswith(chosen_date):
-            filtered.append(m)
+        if local_dt is None or local_dt.date() != chosen_date:
+            continue
+
+    home_n = (m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "").lower()
+    away_n = (m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "").lower()
+    if query and query not in home_n and query not in away_n:
+        continue
+
+    m["_local_dt"] = local_dt
+    filtered.append(m)
 
 if not filtered:
-    st.info("No hay partidos para este filtro/fecha. Prueba otro día arriba o selecciona más ligas.")
+    st.info("No hay partidos para este filtro/fecha. Prueba otro día arriba, limpia la búsqueda o selecciona más ligas.")
     st.stop()
 
 grouped: dict[str, list[dict]] = {}
@@ -409,9 +529,11 @@ for comp_code, matches_list in grouped.items():
         comp_code, (matches_list[0].get("competition", {}).get("name", comp_code), "")
     )
     flag_url = matches_list[0].get("area", {}).get("flag") or default_flag
+    safe_comp_title = html.escape(comp_title)
+    safe_flag_url = html.escape(flag_url)
 
     st.markdown(
-        f'<div class="league-header"><img src="{flag_url}" class="league-flag" onerror="this.style.display=\'none\'"/><span>{comp_title}</span></div>',
+        f'<div class="league-header"><img src="{safe_flag_url}" class="league-flag" onerror="this.style.display=\'none\'"/><span>{safe_comp_title}</span></div>',
         unsafe_allow_html=True,
     )
 
@@ -428,46 +550,77 @@ for comp_code, matches_list in grouped.items():
         away_crest = away_obj.get("crest", "")
 
         status = m.get("status")
-        utc_str = m.get("utcDate", "")
-        time_display = utc_str[11:16] if len(utc_str) >= 16 else "--:--"
+        local_dt = m.get("_local_dt")
+        time_display = local_dt.strftime("%H:%M") if local_dt else "--:--"
         time_class = "match-time live" if status in ("IN_PLAY", "PAUSED") else "match-time"
         if status in ("IN_PLAY", "PAUSED"):
             score = m.get("score", {}).get("fullTime", {})
             time_display = f"{score.get('home', 0)}-{score.get('away', 0)}"
 
-        pick = best_poisson_pick(df_hist, home_full, away_full)
+        info = analyze_match_poisson(df_hist, home_full, away_full)
         match_label = f"{home_name} vs {away_name} ({comp_title})"
-        match_details_map[match_label] = (home_name, away_name, pick)
+        match_details_map[match_label] = (home_name, away_name, info)
 
-        filled_stars = "★" * pick["stars"]
-        empty_stars = "★" * (5 - pick["stars"])
+        filled_stars = "★" * info["stars"]
+        empty_stars = "★" * (5 - info["stars"])
+
+        safe_h = html.escape(home_name)
+        safe_a = html.escape(away_name)
+        safe_hc = html.escape(home_crest)
+        safe_ac = html.escape(away_crest)
+        safe_mkt = html.escape(info["market"])
+        safe_time = html.escape(time_display)
 
         card_html = (
             f'<div class="match-row">'
             f'<div class="match-left">'
-            f'<span class="match-star">☆</span>'
-            f'<span class="{time_class}">{time_display}</span>'
+            f'<span class="{time_class}">{safe_time}</span>'
             f'<div class="teams-col">'
-            f'<div class="team-line"><img src="{home_crest}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{home_name}</span></div>'
-            f'<div class="team-line"><img src="{away_crest}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{away_name}</span></div>'
+            f'<div class="team-line"><img src="{safe_hc}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{safe_h}</span></div>'
+            f'<div class="team-line"><img src="{safe_ac}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{safe_a}</span></div>'
+            f'<div class="mini-stats">'
+            f'<span class="mini-pill">⚽ ~{info["exp_total_goals"]:.1f} goles</span>'
+            f'<span class="mini-pill">🚩 ~{info["exp_corners"]:.1f} córners</span>'
+            f'<span class="mini-pill">🟨 ~{info["exp_cards"]:.1f} tarj.</span>'
+            f'</div>'
             f'</div>'
             f'</div>'
             f'<div class="match-right">'
             f'<div class="stars-row">{filled_stars}<span class="stars-dim">{empty_stars}</span></div>'
             f'<div class="pick-box">'
-            f'<div class="pick-market">{pick["market"]}</div>'
-            f'<div class="pick-odds">{pick["odds"]:.2f}</div>'
-            f'<div class="pick-prob">{pick["prob"] * 100:.0f}%</div>'
+            f'<div class="pick-market">{safe_mkt}</div>'
+            f'<div class="pick-odds">{info["odds"]:.2f}</div>'
+            f'<div class="pick-prob">{info["prob"] * 100:.0f}%</div>'
             f'</div>'
             f'</div>'
             f'</div>'
         )
         st.markdown(card_html, unsafe_allow_html=True)
 
-with st.expander("📊 Ver matriz de marcadores exactos de un partido"):
+with st.expander("📊 Detalle del partido: goles, córners, tarjetas, quién anota y matriz"):
     selected_detail = st.selectbox("Selecciona un encuentro", list(match_details_map.keys()))
     h_n, a_n, info = match_details_map[selected_detail]
-    st.caption(f"Goles esperados (λ): {h_n} = {info['lam_h']:.2f} | {a_n} = {info['lam_a']:.2f}")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Goles esperados", f"{info['exp_total_goals']:.2f}", f"{h_n[:10]} {info['lam_h']:.2f} | {a_n[:10]} {info['lam_a']:.2f}")
+    c2.metric("Más 2.5 / BTTS", f"{info['p_over_25']*100:.0f}% / {info['p_btts']*100:.0f}%", f"Más 1.5: {info['p_over_15']*100:.0f}%")
+    c3.metric("Córners est.", f"~{info['exp_corners']:.1f}", "Estimación modelo")
+    c4.metric("Tarjetas est.", f"~{info['exp_cards']:.1f}", "Estimación modelo")
+
+    st.markdown("**Quién podría marcar (probabilidad de anotar al menos 1 gol)**")
+    q1, q2, q3 = st.columns(3)
+    q1.write(f"• **{h_n}:** **{info['p_home_scores']*100:.0f}%**")
+    q2.write(f"• **{a_n}:** **{info['p_away_scores']*100:.0f}%**")
+    q3.write(f"• **Ambos anotan (BTTS):** **{info['p_btts']*100:.0f}%**")
+
+    top_str = " • ".join([f"**{sc}** ({pct:.1f}%)" for sc, pct in info["top_scores"]])
+    st.markdown(f"**Marcadores más probables:** {top_str}")
+
+    st.caption(
+        "Nota: Córners, tarjetas y probabilidad de gol por equipo son estimaciones estadísticas basadas en resultados históricos y goles esperados (λ); "
+        "la API gratuita de football-data.org no incluye alineaciones confirmadas ni estadísticas de córners/tarjetas en vivo."
+    )
+
     mat_pct = np.round(info["matrix"] * 100, 1)
     df_mat = pd.DataFrame(
         mat_pct,
