@@ -434,10 +434,13 @@ def analyze_match_poisson(
 
 
 def build_manual_cup_match(comp_code: str, home_n: str, away_n: str, time_str: str, date_iso: str) -> dict:
-    title, flag = CUP_META[comp_code]
+    title, flag, _ = CUP_META.get(comp_code, ("COPA / TORNEO", "", ""))
+    clean_time = time_str.strip() if time_str and time_str.strip() else "14:00"
+    if len(clean_time) == 5:
+        clean_time = f"{clean_time}:00"
     return {
-        "id": f"manual_{comp_code}_{home_n}_{away_n}_{date_iso}",
-        "utcDate": f"{date_iso}T{time_str}:00Z",
+        "id": f"manual_{comp_code}_{home_n}_{away_n}_{date_iso}_{clean_time}",
+        "utcDate": f"{date_iso}T{clean_time}Z",
         "status": "TIMED",
         "competition": {"code": comp_code, "name": title},
         "area": {"flag": flag},
