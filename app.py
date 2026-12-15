@@ -224,7 +224,10 @@ COMPETITIONS = {
 
 CUP_CODES = ["CDR", "DFB", "FAC", "CIT", "CDF", "TDP", "CL", "CLI", "CS"]
 DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "CDR", "DFB", "FAC"]
-BASE_URL = "https://api.football-data.org/v4"def get_default_token() -> str:
+BASE_URL = "https://api.football-data.org/v4"
+
+
+def get_default_token() -> str:
     try:
         return st.secrets.get("FOOTBALL_DATA_API_KEY", "")
     except Exception:
