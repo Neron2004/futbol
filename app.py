@@ -200,7 +200,6 @@ st.markdown(
 )
 
 COMPETITIONS = {
-    # Ligas principales
     "PL": ("INGLATERRA • PREMIER LEAGUE", "https://crests.football-data.org/770.svg"),
     "PD": ("ESPAÑA • LALIGA", "https://crests.football-data.org/760.svg"),
     "BL1": ("ALEMANIA • BUNDESLIGA", "https://crests.football-data.org/759.svg"),
@@ -210,14 +209,12 @@ COMPETITIONS = {
     "DED": ("PAÍSES BAJOS • EREDIVISIE", "https://crests.football-data.org/8601.svg"),
     "PPL": ("PORTUGAL • PRIMEIRA LIGA", "https://crests.football-data.org/765.svg"),
     "BSA": ("BRASIL • BRASILEIRÃO SÉRIE A", "https://crests.football-data.org/764.svg"),
-    # Copas nacionales
     "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg"),
     "DFB": ("ALEMANIA • DFB-POKAL", "https://crests.football-data.org/759.svg"),
     "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg"),
     "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg"),
     "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg"),
     "TDP": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg"),
-    # Copas internacionales y selecciones
     "CL": ("EUROPA • CHAMPIONS LEAGUE", "https://crests.football-data.org/CL.png"),
     "CLI": ("SUDAMÉRICA • COPA LIBERTADORES", "https://crests.football-data.org/CLI.png"),
     "CS": ("SUDAMÉRICA • COPA SUDAMERICANA", "https://crests.football-data.org/CS.png"),
@@ -230,4 +227,149 @@ DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "CDR", "DFB", "FAC"]
 BASE_URL = "https://api.football-data.org/v4"
 
 
-def get_default_token
+def get_default_token() -> str:
+    try:
+        return st.secrets.get("FOOTBALL_DATA_API_KEY", "")
+    except Exception:
+        return ""
+
+
+def parse_local_dt(utc_str: str) -> datetime | None:
+    if not utc_str:
+        return None
+    try:
+        dt_utc = datetime.fromisoformat(utc_str.replace("Z", "+00:00"))
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        return dt_utc.astimezone(LOCAL_TZ)
+    except ValueError:
+        return None
+
+
+@st.cache_data(ttl=1800)
+def fetch_matches_window(token: str, date_from: str, date_to: str) -> list[dict]:
+    headers = {"X-Auth-Token": token.strip()}
+    url = f"{BASE_URL}/matches"
+    params = {
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "competitions": ",".join(COMPETITIONS.keys()),
+    }
+    resp = requests.get(url, headers=headers, params=params, timeout=15)
+    if resp.status_code in (400, 403):
+        fallback_codes = ["PL", "PD", "BL1", "SA", "FL1", "ELC", "DED", "PPL", "BSA", "CL", "EC", "WC"]
+        params["competitions"] = ",".join(fallback_codes)
+        resp = requests.get(url, headers=headers, params=params, timeout=15)
+    if resp.status_code == 401:
+        raise ValueError("Token inválido (HTTP 401).")
+    if resp.status_code == 429:
+        raise ValueError("Límite de 10 peticiones/minuto alcanzado. Espera 60 segundos.")
+    resp.raise_for_status()
+    return resp.json().get("matches", [])
+
+
+@st.cache_data(ttl=3600)
+def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
+    headers = {"X-Auth-Token": token.strip()}
+    url = f"{BASE_URL}/competitions/{comp_code}/matches"
+    resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=15)
+    if resp.status_code == 429:
+        time.sleep(6)
+        resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=15)
+    if resp.status_code != 200:
+        return pd.DataFrame()
+    rows = []
+    for m in resp.json().get("matches", []):
+        ft = m.get("score", {}).get("fullTime", {})
+        hg, ag = ft.get("home"), ft.get("away")
+        hn = m.get("homeTeam", {}).get("name")
+        an = m.get("awayTeam", {}).get("name")
+        if hg is not None and ag is not None and hn and an:
+            rows.append(
+                {
+                    "home": hn,
+                    "away": an,
+                    "home_goals": int(hg),
+                    "away_goals": int(ag),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
+    if series.empty:
+        return 0.0
+    n = len(series)
+    weights = np.array([decay ** (n - 1 - i) for i in range(n)], dtype=float)
+    weights /= weights.sum()
+    return float(np.sum(series.to_numpy(dtype=float) * weights))
+
+
+def analyze_match_poisson(
+    df: pd.DataFrame,
+    home_team: str,
+    away_team: str,
+    is_cup: bool = False,
+    max_goals: int = 6,
+) -> dict:
+    if df.empty or len(df) < 5:
+        lam_h, lam_a = (1.35, 1.10) if is_cup else (1.40, 1.15)
+    else:
+        avg_h = max(0.3, weighted_mean(df["home_goals"]))
+        avg_a = max(0.3, weighted_mean(df["away_goals"]))
+
+        hg = df[df["home"] == home_team]
+        ag = df[df["away"] == away_team]
+
+        prior_w = 3.5 if is_cup else 3.0
+        raw_h_att = weighted_mean(hg["home_goals"]) / avg_h if not hg.empty else 1.0
+        raw_h_def = weighted_mean(hg["away_goals"]) / avg_a if not hg.empty else 1.0
+        raw_a_att = weighted_mean(ag["away_goals"]) / avg_a if not ag.empty else 1.0
+        raw_a_def = weighted_mean(ag["home_goals"]) / avg_h if not ag.empty else 1.0
+
+        h_att = (raw_h_att * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        h_def = (raw_h_def * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        a_att = (raw_a_att * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
+        a_def = (raw_a_def * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
+
+        lam_h = float(np.clip(h_att * a_def * avg_h, 0.25, 4.2))
+        lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 4.2))
+
+    r = np.arange(0, max_goals + 1)
+    mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
+    mat /= mat.sum()
+
+    p_home = float(np.tril(mat, -1).sum())
+    p_draw = float(np.trace(mat))
+    p_away = float(np.triu(mat, 1).sum())
+
+    tot_goals = np.add.outer(r, r)
+    p_over_15 = float(mat[tot_goals > 1.5].sum())
+    p_over_25 = float(mat[tot_goals > 2.5].sum())
+    p_under_35 = float(mat[tot_goals < 3.5].sum())
+
+    p_home_scores = float(1.0 - poisson.pmf(0, lam_h))
+    p_away_scores = float(1.0 - poisson.pmf(0, lam_a))
+    p_btts = p_home_scores * p_away_scores
+
+    exp_total_goals = lam_h + lam_a
+    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.5, 1.0)
+    cup_card_boost = 0.35 if is_cup else 0.0
+    exp_corners = float(np.clip(7.6 + exp_total_goals * 0.95 + closeness * 1.1, 6.5, 13.5))
+    exp_cards = float(np.clip(3.4 + closeness * 1.35 + (exp_total_goals - 2.2) * 0.25 + cup_card_boost, 2.5, 7.2))
+
+    markets = {
+        "1X": p_home + p_draw,
+        "X2": p_away + p_draw,
+        "12": p_home + p_away,
+        "MÁS 1.5": p_over_15,
+        "MÁS 2.5": p_over_25,
+        "MENOS 3.5": p_under_35,
+        "BTTS SÍ": p_btts,
+    }
+
+    candidates = {k: v for k, v in markets.items() if 0.68 <= v <= 0.88}
+    if candidates:
+        best_mkt = max(candidates, key=candidates.get)
+    else:
+        best_mkt = min(markets, key=lambda k: abs(markets
