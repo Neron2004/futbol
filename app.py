@@ -242,17 +242,25 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
-# (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos)
+# (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos, Ruta openfootball.json)
 CUP_META = {
-    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"]),
-    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", []),
-    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa", []),
-    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup", ["eng.league_cup"]),
-    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", []),
-    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", []),
-    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", []),
-    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", ["ned.dutch_cup", "ned.knvb"]),
-    "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"]),
+    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"], ""),
+    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", [], ""),
+    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa", [], ""),
+    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup", ["eng.league_cup"], ""),
+    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", [], ""),
+    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", [], ""),
+    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", [], ""),
+    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", ["ned.dutch_cup", "ned.knvb"], ""),
+    "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"], ""),
+}
+
+OPENFOOTBALL_URLS = {
+    "PL": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json",
+    "PD": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/es.1.json",
+    "BL1": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/de.1.json",
+    "SA": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/it.1.json",
+    "FL1": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/fr.1.json",
 }
 
 ALL_COMPETITIONS = {
@@ -265,13 +273,14 @@ DEFAULT_LEAGUES = ["PL", "PD", "SD", "BL1", "SA", "FL1", "CL"] + list(CUP_META.k
 
 FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+THESPORTSDB_FREE_URL = "https://www.thesportsdb.com/api/v1/json/123"
 
 
-def get_default_token() -> str:
+def get_secret_or_default(key_name: str, default: str = "") -> str:
     try:
-        return st.secrets.get("FOOTBALL_DATA_API_KEY", "")
+        return st.secrets.get(key_name, default) or default
     except Exception:
-        return ""
+        return default
 
 
 def parse_local_dt(utc_str: str) -> datetime | None:
@@ -295,7 +304,6 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
 
 
 def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
-    """Partidos reales programados en calendario para fechas específicas de KNVB Beker y UWCL."""
     fixtures_by_date: dict[str, list[tuple[str, str, str, str]]] = {
         "2026-12-16": [
             ("KNVB", "GVVV Veenendaal", "Feyenoord", "11:45"),
@@ -352,6 +360,96 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
         raise ValueError("Límite de 10 peticiones/minuto alcanzado. Espera 60 segundos.")
     resp.raise_for_status()
     return resp.json().get("matches", [])
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
+    """Consulta TheSportsDB (plan gratuito público) para partidos de fútbol en la fecha indicada."""
+    out: list[dict] = []
+    try:
+        r = requests.get(
+            f"{THESPORTSDB_FREE_URL}/eventsday.php",
+            params={"d": date_iso, "s": "Soccer"},
+            timeout=7,
+        )
+        if r.status_code != 200:
+            return out
+        events = r.json().get("events") or []
+        for ev in events:
+            h_name = ev.get("strHomeTeam") or ""
+            a_name = ev.get("strAwayTeam") or ""
+            if not h_name or not a_name:
+                continue
+            league_lbl = (ev.get("strLeague") or "").lower()
+            comp_code = None
+            if "premier league" in league_lbl and "women" not in league_lbl:
+                comp_code = "PL"
+            elif "la liga" in league_lbl or "laliga" in league_lbl:
+                comp_code = "PD"
+            elif "bundesliga" in league_lbl:
+                comp_code = "BL1"
+            elif "serie a" in league_lbl:
+                comp_code = "SA"
+            elif "ligue 1" in league_lbl:
+                comp_code = "FL1"
+            elif "champions league" in league_lbl and "women" in league_lbl:
+                comp_code = "UWCL"
+            elif "champions league" in league_lbl:
+                comp_code = "CL"
+            elif "copa del rey" in league_lbl:
+                comp_code = "CDR"
+            elif "fa cup" in league_lbl:
+                comp_code = "FAC"
+            elif "efl" in league_lbl or "carabao" in league_lbl:
+                comp_code = "EFL"
+            elif "dfb" in league_lbl:
+                comp_code = "DFB"
+            elif "coppa italia" in league_lbl:
+                comp_code = "CIT"
+            elif "coupe de france" in league_lbl:
+                comp_code = "CDF"
+            elif "knvb" in league_lbl or "dutch cup" in league_lbl:
+                comp_code = "KNVB"
+            elif "taca" in league_lbl or "portugal" in league_lbl:
+                comp_code = "TACA"
+
+            if not comp_code:
+                continue
+
+            ev_date = ev.get("dateEvent") or date_iso
+            ev_time = (ev.get("strTime") or "14:00:00")[:5]
+            title, flag = ALL_COMPETITIONS.get(comp_code, (comp_code, ""))
+            hg_raw = ev.get("intHomeScore")
+            ag_raw = ev.get("intAwayScore")
+            has_score = str(hg_raw).isdigit() and str(ag_raw).isdigit()
+            status_str = (ev.get("strStatus") or "").upper()
+            if "FT" in status_str or "FINISHED" in status_str:
+                norm_st = "FINISHED"
+            elif has_score and status_str not in ("", "NS", "NOT STARTED"):
+                norm_st = "IN_PLAY"
+            else:
+                norm_st = "TIMED"
+
+            out.append(
+                {
+                    "id": f"tsdb_{ev.get('idEvent', f'{h_name}_{a_name}')}",
+                    "utcDate": local_hm_to_utc_iso(ev_date, ev_time),
+                    "status": norm_st,
+                    "competition": {"code": comp_code, "name": title},
+                    "area": {"flag": flag},
+                    "homeTeam": {"name": h_name, "shortName": h_name, "crest": ev.get("strHomeTeamBadge") or ""},
+                    "awayTeam": {"name": a_name, "shortName": a_name, "crest": ev.get("strAwayTeamBadge") or ""},
+                    "score": {
+                        "fullTime": {
+                            "home": int(hg_raw) if has_score else 0,
+                            "away": int(ag_raw) if has_score else 0,
+                        }
+                    },
+                }
+            )
+    except Exception:
+        pass
+    return out
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -456,7 +554,6 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                 except Exception:
                     pass
 
-    # Respaldo del scoreboard general de ESPN por fecha para copas (KNVB, UWCL, etc.)
     for c_date in compact_dates:
         try:
             r_all = requests.get(f"{ESPN_BASE_URL}/scoreboard", params={"dates": c_date}, timeout=6)
@@ -542,28 +639,49 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
     target_code = CUP_META[comp_code][2] if comp_code in CUP_META else comp_code
-    if target_code not in FD_COMPETITIONS or not token or not token.strip():
-        return pd.DataFrame()
-    try:
-        headers = {"X-Auth-Token": token.strip()}
-        url = f"{FD_BASE_URL}/competitions/{target_code}/matches"
-        resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=10)
-        if resp.status_code == 429:
-            time.sleep(2)
+    rows: list[dict] = []
+
+    if target_code in FD_COMPETITIONS and token and token.strip():
+        try:
+            headers = {"X-Auth-Token": token.strip()}
+            url = f"{FD_BASE_URL}/competitions/{target_code}/matches"
             resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=10)
-        if resp.status_code != 200:
-            return pd.DataFrame()
-        rows = []
-        for m in resp.json().get("matches", []):
-            ft = m.get("score", {}).get("fullTime", {})
-            hg, ag = ft.get("home"), ft.get("away")
-            hn = m.get("homeTeam", {}).get("name")
-            an = m.get("awayTeam", {}).get("name")
-            if hg is not None and ag is not None and hn and an:
-                rows.append({"home": hn, "away": an, "home_goals": int(hg), "away_goals": int(ag)})
-        return pd.DataFrame(rows)
-    except Exception:
-        return pd.DataFrame()
+            if resp.status_code == 429:
+                time.sleep(2)
+                resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=10)
+            if resp.status_code == 200:
+                for m in resp.json().get("matches", []):
+                    ft = m.get("score", {}).get("fullTime", {})
+                    hg, ag = ft.get("home"), ft.get("away")
+                    hn = m.get("homeTeam", {}).get("name")
+                    an = m.get("awayTeam", {}).get("name")
+                    if hg is not None and ag is not None and hn and an:
+                        rows.append({"home": hn, "away": an, "home_goals": int(hg), "away_goals": int(ag)})
+        except Exception:
+            pass
+
+    # Fuente gratuita abierta openfootball.json para ampliar histórico si el dataframe es pequeño
+    of_url = OPENFOOTBALL_URLS.get(target_code)
+    if of_url and len(rows) < 25:
+        try:
+            r_of = requests.get(of_url, timeout=8)
+            if r_of.status_code == 200:
+                for m in r_of.json().get("matches", []):
+                    hn = m.get("team1")
+                    an = m.get("team2")
+                    score = m.get("score", {})
+                    ft = score.get("ft") if isinstance(score, dict) else None
+                    if ft and len(ft) == 2 and hn and an:
+                        rows.append({
+                            "home": hn,
+                            "away": an,
+                            "home_goals": int(ft[0]),
+                            "away_goals": int(ft[1]),
+                        })
+        except Exception:
+            pass
+
+    return pd.DataFrame(rows)
 
 
 def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
@@ -760,7 +878,7 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Configuración")
-        api_token = st.text_input("API Token (football-data.org)", value=get_default_token(), type="password")
+        api_token = st.text_input("API Token (football-data.org)", value=get_secret_or_default("FOOTBALL_DATA_API_KEY"), type="password")
         if st.button("🔄 Actualizar datos ahora", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
@@ -828,9 +946,10 @@ def main() -> None:
         (chosen_date.isoformat(),),
     )
 
+    tsdb_matches = fetch_thesportsdb_day_matches(chosen_date.isoformat())
     dated_cup_matches = build_dated_cup_fixtures(chosen_date.isoformat(), selected_leagues)
 
-    all_matches = fd_matches + extra_matches + dated_cup_matches + st.session_state.custom_matches
+    all_matches = fd_matches + extra_matches + tsdb_matches + dated_cup_matches + st.session_state.custom_matches
     live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED")]
 
     col_live, _ = st.columns([1.4, 3.6])
