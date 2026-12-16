@@ -215,6 +215,7 @@ FD_COMPETITIONS = {
 }
 
 CUP_META = {
+    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD"),
     "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD"),
     "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL"),
     "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL"),
@@ -230,7 +231,7 @@ ALL_COMPETITIONS = {
 }
 
 CUP_CODES = ["CL"] + list(CUP_META.keys())
-DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "CDR", "FAC", "EFL", "DFB", "CIT", "KNVB"]
+DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "UWCL", "CDR", "FAC", "EFL", "DFB", "CIT", "KNVB"]
 
 FD_BASE_URL = "https://api.football-data.org/v4"
 
@@ -499,7 +500,7 @@ with st.sidebar:
         format_func=lambda c: ALL_COMPETITIONS[c][0],
     )
 
-    search_team = st.text_input("Buscar equipo", placeholder="Ej. Europa, Malaga, Betis...")
+    search_team = st.text_input("Buscar equipo", placeholder="Ej. Barcelona, Real Madrid, Arsenal...")
 
 st.markdown(
     f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
@@ -690,9 +691,9 @@ if match_details_map:
 with st.expander("➕ Agregar partido rápido para calcular pronóstico", expanded=True):
     m_comp = st.selectbox("Torneo", options=list(CUP_META.keys()), format_func=lambda c: CUP_META[c][0])
     c_h, c_a, c_t = st.columns([2, 2, 1])
-    m_home = c_h.text_input("Equipo Local", placeholder="Ej. Europa")
-    m_away = c_a.text_input("Equipo Visitante", placeholder="Ej. Malaga")
-    m_time = c_t.text_input("Hora", value="12:00")
+    m_home = c_h.text_input("Equipo Local", placeholder="Ej. FC Barcelona Fem.")
+    m_away = c_a.text_input("Equipo Visitante", placeholder="Ej. Real Madrid Fem.")
+    m_time = c_t.text_input("Hora", value="14:00")
     if st.button("Agregar y analizar partido", type="primary"):
         if m_home.strip() and m_away.strip():
             if m_comp not in st.session_state.selected_leagues:
@@ -702,7 +703,7 @@ with st.expander("➕ Agregar partido rápido para calcular pronóstico", expand
                     m_comp,
                     m_home.strip(),
                     m_away.strip(),
-                    m_time.strip() or "12:00",
+                    m_time.strip() or "14:00",
                     chosen_date.isoformat(),
                 )
             )
