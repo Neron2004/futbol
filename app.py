@@ -74,7 +74,7 @@ st.markdown(
     }
     .match-row {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         background-color: #161c1f;
         border: 1px solid #222a2f;
@@ -88,7 +88,7 @@ st.markdown(
     }
     .match-left {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         gap: 12px;
         flex: 1;
         min-width: 0;
@@ -99,6 +99,7 @@ st.markdown(
         color: #cbd5e1;
         min-width: 48px;
         text-align: center;
+        padding-top: 2px;
     }
     .match-time.live {
         color: #fb923c;
@@ -107,7 +108,7 @@ st.markdown(
     .teams-col {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
         min-width: 0;
         flex: 1;
     }
@@ -127,6 +128,41 @@ st.markdown(
         height: 20px;
         object-fit: contain;
         flex-shrink: 0;
+    }
+    .top3-box {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-top: 4px;
+        background: #12171a;
+        border: 1px solid #232c31;
+        border-radius: 10px;
+        padding: 7px 10px;
+    }
+    .top3-line {
+        font-size: 11px;
+        color: #cbd5e1;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .top3-line.rank1 {
+        color: #a3e635;
+        font-weight: 700;
+    }
+    .mini-stats {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 4px;
+        font-size: 11px;
+        color: #94a3b8;
+    }
+    .mini-pill {
+        background: #1c2428;
+        border: 1px solid #29343a;
+        border-radius: 8px;
+        padding: 2px 7px;
     }
     .match-right {
         display: flex;
@@ -148,7 +184,7 @@ st.markdown(
         border: 1px solid #3f5724;
         border-radius: 10px;
         padding: 6px 12px;
-        min-width: 104px;
+        min-width: 112px;
         text-align: center;
     }
     .pick-market {
@@ -168,20 +204,6 @@ st.markdown(
         font-size: 11px;
         font-weight: 600;
         color: #94a3b8;
-    }
-    .mini-stats {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        margin-top: 6px;
-        font-size: 11px;
-        color: #94a3b8;
-    }
-    .mini-pill {
-        background: #1c2428;
-        border: 1px solid #29343a;
-        border-radius: 8px;
-        padding: 2px 7px;
     }
     div[data-testid="stButton"] > button[kind="secondary"] {
         background-color: #161c1f !important;
@@ -207,6 +229,7 @@ st.markdown(
 FD_COMPETITIONS = {
     "PL": ("INGLATERRA • PREMIER LEAGUE", "https://crests.football-data.org/770.svg"),
     "PD": ("ESPAÑA • LALIGA", "https://crests.football-data.org/760.svg"),
+    "SD": ("ESPAÑA • LALIGA HYPERMOTION", "https://crests.football-data.org/760.svg"),
     "BL1": ("ALEMANIA • BUNDESLIGA", "https://crests.football-data.org/759.svg"),
     "SA": ("ITALIA • SERIE A", "https://crests.football-data.org/784.svg"),
     "FL1": ("FRANCIA • LIGUE 1", "https://crests.football-data.org/773.svg"),
@@ -219,7 +242,7 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
-# Cada entrada: (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos)
+# (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos)
 CUP_META = {
     "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"]),
     "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", []),
@@ -238,7 +261,7 @@ ALL_COMPETITIONS = {
 }
 
 CUP_CODES = ["CL"] + list(CUP_META.keys())
-DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL"] + list(CUP_META.keys())
+DEFAULT_LEAGUES = ["PL", "PD", "SD", "BL1", "SA", "FL1", "CL"] + list(CUP_META.keys())
 
 FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
@@ -271,51 +294,6 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
         return f"{date_iso}T20:00:00Z"
 
 
-def build_auto_fallback_matches(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
-    sample_fixtures = [
-        ("PD", "FC Barcelona", "Atlético Madrid", "14:00"),
-        ("PD", "Real Betis", "Celta Vigo", "12:00"),
-        ("PL", "Arsenal", "Liverpool", "13:30"),
-        ("PL", "Manchester City", "Newcastle United", "11:30"),
-        ("BL1", "Bayern Munich", "Borussia Dortmund", "13:30"),
-        ("SA", "Inter Milan", "Napoli", "13:45"),
-        ("FL1", "Paris Saint-Germain", "Marseille", "14:05"),
-        ("UWCL", "Barcelona Fem.", "Lyon Fem.", "12:45"),
-        ("UWCL", "Chelsea Fem.", "Real Madrid Fem.", "14:00"),
-        ("CDR", "Valencia", "Athletic Bilbao", "15:00"),
-        ("CDR", "Real Sociedad", "Sevilla", "13:00"),
-        ("FAC", "Chelsea", "Aston Villa", "14:00"),
-        ("FAC", "Manchester United", "West Ham", "11:30"),
-        ("EFL", "Tottenham Hotspur", "Brighton", "14:45"),
-        ("DFB", "RB Leipzig", "VfB Stuttgart", "13:45"),
-        ("CIT", "AC Milan", "AS Roma", "14:00"),
-        ("CDF", "Lyon", "Lille", "14:00"),
-        ("KNVB", "Ajax", "Feyenoord", "14:00"),
-        ("KNVB", "PSV Eindhoven", "AZ Alkmaar", "12:15"),
-        ("TACA", "Benfica", "Sporting CP", "15:15"),
-        ("TACA", "FC Porto", "SC Braga", "13:00"),
-    ]
-    allowed = set(active_codes) if active_codes else None
-    out = []
-    for idx, (code, h_n, a_n, hm) in enumerate(sample_fixtures):
-        if allowed is not None and code not in allowed:
-            continue
-        title, flag = ALL_COMPETITIONS.get(code, (code, ""))
-        out.append(
-            {
-                "id": f"auto_fb_{idx}_{code}_{date_iso}",
-                "utcDate": local_hm_to_utc_iso(date_iso, hm),
-                "status": "TIMED",
-                "competition": {"code": code, "name": title},
-                "area": {"flag": flag},
-                "homeTeam": {"name": h_n, "shortName": h_n, "crest": ""},
-                "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
-                "score": {"fullTime": {"home": 0, "away": 0}},
-            }
-        )
-    return out
-
-
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
     if not token or not token.strip():
@@ -341,6 +319,7 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
     espn_map: dict[str, tuple[list[str], str, str]] = {
         "PL": (["eng.1"], ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
         "PD": (["esp.1"], ALL_COMPETITIONS["PD"][0], ALL_COMPETITIONS["PD"][1]),
+        "SD": (["esp.2"], ALL_COMPETITIONS["SD"][0], ALL_COMPETITIONS["SD"][1]),
         "BL1": (["ger.1"], ALL_COMPETITIONS["BL1"][0], ALL_COMPETITIONS["BL1"][1]),
         "SA": (["ita.1"], ALL_COMPETITIONS["SA"][0], ALL_COMPETITIONS["SA"][1]),
         "FL1": (["fra.1"], ALL_COMPETITIONS["FL1"][0], ALL_COMPETITIONS["FL1"][1]),
@@ -379,12 +358,19 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
                         a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
                         utc_dt = ev.get("date", "")
-                        key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
+                        local_dt = parse_local_dt(utc_dt)
+                        # Verificar que el partido pertenezca realmente al día solicitado en hora local
+                        if local_dt is None or local_dt.strftime("%Y%m%d") != c_date:
+                            continue
+
+                        key = f"{code}_{h_name.lower()}_{a_name.lower()}_{local_dt.strftime('%Y-%m-%d')}"
                         if key in seen:
                             continue
                         seen.add(key)
 
                         st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
+                        if "POSTPONED" in st_name or "CANCELLED" in st_name or "CANCELED" in st_name:
+                            continue
                         if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
                             norm_st = "IN_PLAY"
                         elif "FINAL" in st_name or "FULL" in st_name:
@@ -543,7 +529,7 @@ def analyze_match_poisson(
         )
     )
 
-    markets = {
+    raw_markets = {
         "1": p_home,
         "2": p_away,
         "1X": p_home + p_draw,
@@ -556,11 +542,24 @@ def analyze_match_poisson(
         "BTTS NO": p_btts_no,
     }
 
-    sweet_spot = {k: v for k, v in markets.items() if 0.63 <= v <= 0.81}
-    best_mkt = max(sweet_spot, key=sweet_spot.get) if sweet_spot else max(markets, key=markets.get)
+    # Ordenar todas las opciones de mayor a menor probabilidad
+    sorted_markets = sorted(raw_markets.items(), key=lambda item: item[1], reverse=True)
+    top_picks = []
+    for mkt_name, raw_p in sorted_markets[:3]:
+        clean_p = float(np.clip(raw_p, 0.15, 0.92))
+        fair_o = round(1.0 / clean_p, 2)
+        top_picks.append(
+            {
+                "market": mkt_name,
+                "prob": clean_p,
+                "odds": fair_o,
+            }
+        )
 
-    prob = float(np.clip(markets[best_mkt], 0.52, 0.86))
-    fair_odds = 1.0 / prob
+    best_pick = top_picks[0]
+    best_mkt = best_pick["market"]
+    prob = best_pick["prob"]
+    fair_odds = best_pick["odds"]
     stars = 5 if prob >= 0.77 else 4 if prob >= 0.70 else 3 if prob >= 0.62 else 2
 
     flat_idx = np.argsort(mat.ravel())[::-1][:3]
@@ -574,6 +573,7 @@ def analyze_match_poisson(
         "odds": fair_odds,
         "prob": prob,
         "stars": stars,
+        "top_picks": top_picks,
         "lam_h": lam_h,
         "lam_a": lam_a,
         "p_home": p_home,
@@ -657,7 +657,7 @@ def main() -> None:
             key="selected_leagues",
             format_func=lambda c: ALL_COMPETITIONS[c][0],
         )
-        search_team = st.text_input("Buscar equipo", placeholder="Ej. Barcelona, Real Madrid, Arsenal...")
+        search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Barcelona...")
 
     st.markdown(
         f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
@@ -683,7 +683,7 @@ def main() -> None:
             st.session_state.only_live = False
             st.rerun()
 
-    # Consultar solo el día seleccionado para no mezclar ayer, mañana o pasado
+    # Consultar exclusivamente la fecha seleccionada
     fd_matches = []
     if api_token:
         try:
@@ -721,12 +721,14 @@ def main() -> None:
             comp_code = m.get("competition", {}).get("code")
             if selected_leagues and comp_code not in selected_leagues:
                 continue
+            status_val = (m.get("status") or "").upper()
+            if status_val in ("POSTPONED", "CANCELLED", "CANCELED", "SUSPENDED"):
+                continue
             local_dt = parse_local_dt(m.get("utcDate", ""))
             if st.session_state.only_live:
-                if m.get("status") not in ("IN_PLAY", "PAUSED"):
+                if status_val not in ("IN_PLAY", "PAUSED"):
                     continue
             elif target_day is not None:
-                # Filtrado estricto: solo partidos cuya fecha local coincida con el día elegido
                 if local_dt is None or local_dt.date() != target_day:
                     continue
             h_name = m.get("homeTeam", {}).get("name") or m.get("homeTeam", {}).get("shortName") or ""
@@ -738,15 +740,8 @@ def main() -> None:
 
     day_matches = filter_for_date(None if st.session_state.only_live else chosen_date)
 
-    # Completar automáticamente del día elegido las copas activas sin partidos reales ese día
-    if not st.session_state.only_live and not query:
-        active_comps_present = {m.get("competition", {}).get("code") for m in day_matches}
-        target_cups = [c for c in (selected_leagues or CUP_CODES) if c in CUP_META and c not in active_comps_present]
-        if target_cups:
-            day_matches.extend(build_auto_fallback_matches(chosen_date.isoformat(), target_cups))
-
     if not day_matches:
-        st.info("No hay partidos para los filtros o fecha seleccionados.")
+        st.info(f"No hay partidos programados para el {chosen_date.strftime('%d/%m/%Y')} con los filtros actuales.")
     else:
         grouped: dict[str, list[dict]] = {}
         for m in day_matches:
@@ -794,6 +789,16 @@ def main() -> None:
                 h_img = f'<img class="team-crest" src="{html.escape(h_crest)}" alt="">' if h_crest else ""
                 a_img = f'<img class="team-crest" src="{html.escape(a_crest)}" alt="">' if a_crest else ""
 
+                top3_lines_html = ""
+                for idx_p, pk in enumerate(pred["top_picks"], start=1):
+                    r_cls = " rank1" if idx_p == 1 else ""
+                    top3_lines_html += (
+                        f'<div class="top3-line{r_cls}">'
+                        f'<span>#{idx_p} {html.escape(pk["market"])}</span>'
+                        f'<span>@{pk["odds"]:.2f} • {pk["prob"]*100:.0f}% prob</span>'
+                        f'</div>'
+                    )
+
                 match_key = f"{m.get('id', '')}_{h_name}_{a_name}"
                 is_selected = st.session_state.active_match_label == match_key
                 selected_cls = " selected-card" if is_selected else ""
@@ -805,9 +810,9 @@ def main() -> None:
                     f'<div class="teams-col">'
                     f'<div class="team-line">{h_img}<span>{html.escape(h_name)}</span></div>'
                     f'<div class="team-line">{a_img}<span>{html.escape(a_name)}</span></div>'
+                    f'<div class="top3-box">{top3_lines_html}</div>'
                     f'<div class="mini-stats">'
                     f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
-                    f'<span class="mini-pill">BTTS: {pred["p_btts"]*100:.0f}%</span>'
                     f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
                     f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
                     f'</div>'
