@@ -301,6 +301,9 @@ OPENFOOTBALL_MULTI_URLS: dict[str, list[str]] = {
     ],
 }
 
+OPEN_MATCHDAY_RESULTS_URL = "https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/results_2627.csv"
+OPEN_MATCHDAY_FIXTURES_URL = "https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/fixtures_2627.csv"
+
 ALL_COMPETITIONS = {
     **FD_COMPETITIONS,
     **{k: (v[0], v[1]) for k, v in CUP_META.items()},
@@ -367,9 +370,163 @@ def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
     return False
 
 
+def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
+    lbl = f"{league_raw} {country_raw}".lower()
+    if "premier league" in lbl and "women" not in lbl and ("england" in lbl or "premier" in lbl):
+        return "PL"
+    if "la liga" in lbl or "laliga" in lbl or "primera division" in lbl:
+        if "hypermotion" in lbl or "segunda" in lbl or "2" in lbl:
+            return "SD"
+        return "PD"
+    if "bundesliga" in lbl and "2" not in lbl:
+        return "BL1"
+    if "serie a" in lbl and ("italy" in lbl or "serie a" in lbl):
+        return "SA"
+    if "ligue 1" in lbl:
+        return "FL1"
+    if "championship" in lbl and "england" in lbl:
+        return "ELC"
+    if "eredivisie" in lbl:
+        return "DED"
+    if "primeira liga" in lbl or "liga portugal" in lbl:
+        return "PPL"
+    if "brasileirao" in lbl or "brasileirão" in lbl or "serie a" in lbl and "brazil" in lbl:
+        return "BSA"
+    if "champions league" in lbl and ("women" in lbl or "uwcl" in lbl):
+        return "UWCL"
+    if "champions league" in lbl or "uefa champions" in lbl:
+        return "CL"
+    if "copa del rey" in lbl:
+        return "CDR"
+    if "fa cup" in lbl:
+        return "FAC"
+    if "efl" in lbl or "carabao" in lbl:
+        return "EFL"
+    if "dfb" in lbl or "pokal" in lbl:
+        return "DFB"
+    if "coppa italia" in lbl:
+        return "CIT"
+    if "coupe de france" in lbl:
+        return "CDF"
+    if "knvb" in lbl or "dutch cup" in lbl:
+        return "KNVB"
+    if "taca" in lbl or "taça" in lbl:
+        return "TACA"
+    return None
+
+
+def _normalize_history_df(df_in: pd.DataFrame) -> pd.DataFrame:
+    if df_in is None or df_in.empty:
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
+
+    col_map = {}
+    for c in df_in.columns:
+        cl = str(c).strip().lower()
+        if cl in ("date", "fecha", "match_date"):
+            col_map[c] = "date"
+        elif cl in ("home", "local", "hometeam", "home_team", "team1"):
+            col_map[c] = "home"
+        elif cl in ("away", "visita", "visitante", "awayteam", "away_team", "team2"):
+            col_map[c] = "away"
+        elif cl in ("home_goals", "goles_local", "hg", "ft_home", "fthg"):
+            col_map[c] = "home_goals"
+        elif cl in ("away_goals", "goles_visita", "ag", "ft_away", "ftag"):
+            col_map[c] = "away_goals"
+        elif cl in ("league", "competition", "comp", "tournament"):
+            col_map[c] = "league_raw"
+
+    df_n = df_in.rename(columns=col_map)
+    needed = {"home", "away", "home_goals", "away_goals"}
+    if not needed.issubset(df_n.columns):
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
+
+    if "date" not in df_n.columns:
+        df_n["date"] = ""
+    if "league_raw" in df_n.columns:
+        df_n["comp_code"] = df_n["league_raw"].apply(lambda x: _infer_comp_code(str(x or "")) or "")
+    else:
+        df_n["comp_code"] = ""
+
+    df_n["home_goals"] = pd.to_numeric(df_n["home_goals"], errors="coerce")
+    df_n["away_goals"] = pd.to_numeric(df_n["away_goals"], errors="coerce")
+    df_n = df_n.dropna(subset=["home", "away", "home_goals", "away_goals"])
+    df_n["home_goals"] = df_n["home_goals"].astype(int)
+    df_n["away_goals"] = df_n["away_goals"].astype(int)
+    return df_n[["date", "home", "away", "home_goals", "away_goals", "comp_code"]]
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_open_matchday_history() -> pd.DataFrame:
+    try:
+        r = requests.get(OPEN_MATCHDAY_RESULTS_URL, timeout=10)
+        if r.status_code != 200:
+            return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
+        df_raw = pd.read_csv(io.StringIO(r.text))
+        return _normalize_history_df(df_raw)
+    except Exception:
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_open_matchday_fixtures(date_iso: str) -> list[dict]:
+    out: list[dict] = []
+    try:
+        r = requests.get(OPEN_MATCHDAY_FIXTURES_URL, timeout=10)
+        if r.status_code != 200:
+            return out
+        df_f = pd.read_csv(io.StringIO(r.text))
+        if df_f.empty:
+            return out
+
+        for idx, row in df_f.iterrows():
+            d_raw = str(row.get("date") or row.get("match_date") or "").strip()[:10]
+            if d_raw != date_iso:
+                continue
+            h_n = str(row.get("home_team") or row.get("home") or "").strip()
+            a_n = str(row.get("away_team") or row.get("away") or "").strip()
+            if not h_n or not a_n:
+                continue
+            lg_raw = str(row.get("league") or row.get("competition") or "")
+            ct_raw = str(row.get("country") or "")
+            comp_code = _infer_comp_code(lg_raw, ct_raw)
+            if not comp_code or comp_code not in ALL_COMPETITIONS:
+                continue
+
+            hm_raw = str(row.get("time") or row.get("kickoff") or "14:00").strip()[:5]
+            if ":" not in hm_raw:
+                hm_raw = "14:00"
+            title, flag = ALL_COMPETITIONS[comp_code]
+
+            hg_v = int(pd.to_numeric(row.get("home_goals"), errors="coerce") or 0)
+            ag_v = int(pd.to_numeric(row.get("away_goals"), errors="coerce") or 0)
+            st_raw = str(row.get("status") or "").upper()
+            if any(k in st_raw for k in ("FT", "FINISHED", "FINAL")):
+                norm_st = "FINISHED"
+            elif any(k in st_raw for k in ("LIVE", "IN_PLAY")):
+                norm_st = "IN_PLAY"
+            else:
+                norm_st = "TIMED"
+
+            out.append(
+                {
+                    "id": f"omd_{idx}_{comp_code}_{date_iso}",
+                    "utcDate": local_hm_to_utc_iso(date_iso, hm_raw),
+                    "status": norm_st,
+                    "competition": {"code": comp_code, "name": title},
+                    "area": {"flag": flag},
+                    "homeTeam": {"name": h_n, "shortName": h_n, "crest": ""},
+                    "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
+                    "score": {"fullTime": {"home": hg_v, "away": ag_v}},
+                }
+            )
+    except Exception:
+        pass
+    return out
+
+
 def parse_uploaded_history(uploaded_file) -> pd.DataFrame:
     if uploaded_file is None:
-        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
     try:
         raw_bytes = uploaded_file.getvalue()
         name_low = (uploaded_file.name or "").lower()
@@ -379,39 +536,12 @@ def parse_uploaded_history(uploaded_file) -> pd.DataFrame:
             df_u = pd.DataFrame(records)
         else:
             df_u = pd.read_csv(io.BytesIO(raw_bytes))
-
-        col_map = {}
-        for c in df_u.columns:
-            cl = str(c).strip().lower()
-            if cl in ("date", "fecha"):
-                col_map[c] = "date"
-            elif cl in ("home", "local", "hometeam", "team1"):
-                col_map[c] = "home"
-            elif cl in ("away", "visita", "visitante", "awayteam", "team2"):
-                col_map[c] = "away"
-            elif cl in ("home_goals", "goles_local", "hg", "ft_home"):
-                col_map[c] = "home_goals"
-            elif cl in ("away_goals", "goles_visita", "ag", "ft_away"):
-                col_map[c] = "away_goals"
-
-        df_u = df_u.rename(columns=col_map)
-        needed = {"home", "away", "home_goals", "away_goals"}
-        if not needed.issubset(df_u.columns):
-            return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
-        if "date" not in df_u.columns:
-            df_u["date"] = ""
-        df_u["home_goals"] = pd.to_numeric(df_u["home_goals"], errors="coerce")
-        df_u["away_goals"] = pd.to_numeric(df_u["away_goals"], errors="coerce")
-        df_u = df_u.dropna(subset=["home", "away", "home_goals", "away_goals"])
-        df_u["home_goals"] = df_u["home_goals"].astype(int)
-        df_u["away_goals"] = df_u["away_goals"].astype(int)
-        return df_u[["date", "home", "away", "home_goals", "away_goals"]]
+        return _normalize_history_df(df_u)
     except Exception:
-        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
 
 
 def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
-    # Tupla: (comp_code, home, away, hm, status, hg, ag)
     fixtures_by_date: dict[str, list[tuple[str, str, str, str, str, int, int]]] = {
         "2026-12-16": [
             ("KNVB", "GVVV Veenendaal", "Feyenoord", "11:45", "FINISHED", 0, 3),
@@ -487,39 +617,8 @@ def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
             a_name = ev.get("strAwayTeam") or ""
             if not h_name or not a_name:
                 continue
-            league_lbl = (ev.get("strLeague") or "").lower()
-            comp_code = None
-            if "premier league" in league_lbl and "women" not in league_lbl:
-                comp_code = "PL"
-            elif "la liga" in league_lbl or "laliga" in league_lbl:
-                comp_code = "PD"
-            elif "bundesliga" in league_lbl:
-                comp_code = "BL1"
-            elif "serie a" in league_lbl:
-                comp_code = "SA"
-            elif "ligue 1" in league_lbl:
-                comp_code = "FL1"
-            elif "champions league" in league_lbl and "women" in league_lbl:
-                comp_code = "UWCL"
-            elif "champions league" in league_lbl:
-                comp_code = "CL"
-            elif "copa del rey" in league_lbl:
-                comp_code = "CDR"
-            elif "fa cup" in league_lbl:
-                comp_code = "FAC"
-            elif "efl" in league_lbl or "carabao" in league_lbl:
-                comp_code = "EFL"
-            elif "dfb" in league_lbl:
-                comp_code = "DFB"
-            elif "coppa italia" in league_lbl:
-                comp_code = "CIT"
-            elif "coupe de france" in league_lbl:
-                comp_code = "CDF"
-            elif "knvb" in league_lbl or "dutch cup" in league_lbl:
-                comp_code = "KNVB"
-            elif "taca" in league_lbl or "portugal" in league_lbl:
-                comp_code = "TACA"
-
+            league_lbl = ev.get("strLeague") or ""
+            comp_code = _infer_comp_code(league_lbl)
             if not comp_code:
                 continue
 
@@ -692,6 +791,7 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                             "away": an,
                             "home_goals": int(hg),
                             "away_goals": int(ag),
+                            "comp_code": target_code,
                         })
                         fd_count += 1
                 if fd_count > 0:
@@ -717,6 +817,7 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                             "away": an,
                             "home_goals": int(ft[0]),
                             "away_goals": int(ft[1]),
+                            "comp_code": target_code,
                         })
                         of_count += 1
                 if of_count > 0:
@@ -724,6 +825,21 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                     sources_used.append(f"openfootball {season_lbl} ({of_count})")
         except Exception:
             pass
+
+    df_omd = fetch_open_matchday_history()
+    if df_omd is not None and not df_omd.empty:
+        omd_sub = df_omd[df_omd["comp_code"] == target_code]
+        if not omd_sub.empty:
+            for _, r_o in omd_sub.iterrows():
+                rows.append({
+                    "date": str(r_o.get("date") or ""),
+                    "home": str(r_o["home"]),
+                    "away": str(r_o["away"]),
+                    "home_goals": int(r_o["home_goals"]),
+                    "away_goals": int(r_o["away_goals"]),
+                    "comp_code": target_code,
+                })
+            sources_used.append(f"open-matchday 26/27 ({len(omd_sub)})")
 
     if not sources_used:
         sources_used.append("Sin historial cargado (solo promedio neutral)")
@@ -775,7 +891,6 @@ def teams_match_loosely(target_name: str, candidate_name: str) -> bool:
 
 
 def enrich_matches_with_live_scores(base_matches: list[dict], score_sources: list[dict]) -> list[dict]:
-    """Sincroniza estado y marcador real desde fuentes externas hacia fixtures de copa o manuales."""
     live_candidates = [
         sm for sm in score_sources
         if str(sm.get("status") or "").upper() in ("FINISHED", "IN_PLAY", "PAUSED", "FT", "FINAL")
@@ -831,6 +946,7 @@ def enrich_matches_with_live_scores(base_matches: list[dict], score_sources: lis
 def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_custom: pd.DataFrame) -> list[dict]:
     h2h_items: list[dict] = []
     seen_keys: set[str] = set()
+    df_omd = fetch_open_matchday_history()
 
     def same_pair(a: str, b: str) -> bool:
         h_in_a = teams_match_loosely(home_team, a)
@@ -851,7 +967,7 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_c
                 "away_goals": ag_i,
             })
 
-    for src_df in [df_custom, df_comp]:
+    for src_df in [df_custom, df_omd, df_comp]:
         if src_df is not None and not src_df.empty and {"home", "away", "home_goals", "away_goals"}.issubset(src_df.columns):
             for _, row in src_df.iterrows():
                 eh = str(row["home"])
@@ -1199,7 +1315,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">MULTI-SOURCE REAL H2H + POISSON • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">OPEN-MATCHDAY + MULTI-SOURCE H2H • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1240,9 +1356,10 @@ def main() -> None:
     )
 
     tsdb_matches = fetch_thesportsdb_day_matches(chosen_date.isoformat())
+    omd_fixtures = fetch_open_matchday_fixtures(chosen_date.isoformat())
     dated_cup_matches = build_dated_cup_fixtures(chosen_date.isoformat(), selected_leagues)
 
-    external_sources = fd_matches + extra_matches + tsdb_matches
+    external_sources = fd_matches + extra_matches + tsdb_matches + omd_fixtures
     synced_cup_and_custom = enrich_matches_with_live_scores(
         dated_cup_matches + st.session_state.custom_matches,
         external_sources,
