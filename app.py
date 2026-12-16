@@ -312,7 +312,6 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
 
 
 def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
-    """Evalúa si un mercado se cumplió dado el marcador final (hg, ag)."""
     total_g = hg + ag
     mkt = market_name.upper().strip()
     if mkt == "1":
@@ -657,74 +656,106 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
     return pd.DataFrame(rows), sources_used
 
 
+def normalize_team_tokens(name: str) -> set[str]:
+    stop_words = {
+        "fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "vfb",
+        "sv", "rb", "rc", "sd", "ca", "club", "futbol", "fútbol", "football",
+        "deportivo", "real", "atletico", "atlético", "women", "w", "fem", "femenino",
+        "the", "de", "del", "la", "las", "los", "united", "city",
+    }
+    cleaned = (
+        name.lower()
+        .replace("ä", "a").replace("ö", "o").replace("ü", "u")
+        .replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u")
+        .replace("ø", "o").replace("å", "a").replace("æ", "ae")
+    )
+    for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]:
+        cleaned = cleaned.replace(ch, " ")
+    tokens = {w.strip() for w in cleaned.split() if len(w.strip()) >= 3 and w.strip() not in stop_words}
+    if not tokens:
+        fallback = cleaned.strip()
+        if len(fallback) >= 3:
+            tokens.add(fallback)
+    return tokens
+
+
+def teams_match_loosely(target_name: str, candidate_name: str) -> bool:
+    t_low = target_name.lower().strip()
+    c_low = candidate_name.lower().strip()
+    if not t_low or not c_low:
+        return False
+    if t_low == c_low or t_low in c_low or c_low in t_low:
+        return True
+    t_toks = normalize_team_tokens(target_name)
+    c_toks = normalize_team_tokens(candidate_name)
+    if not t_toks or not c_toks:
+        return False
+    if t_toks & c_toks:
+        return True
+    for a in t_toks:
+        for b in c_toks:
+            if len(a) >= 4 and len(b) >= 4 and (a in b or b in a):
+                return True
+    return False
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> list[dict]:
     h2h_items: list[dict] = []
     seen_keys: set[str] = set()
 
-    def normalize_tok(name: str) -> str:
-        return (
-            name.lower()
-            .replace("futbol club", "")
-            .replace("fútbol club", "")
-            .replace("deportivo", "")
-            .replace("club", "")
-            .replace("fc", "")
-            .replace("cf", "")
-            .strip()
-        )
-
-    th = normalize_tok(home_team)
-    ta = normalize_tok(away_team)
-
     def same_pair(a: str, b: str) -> bool:
-        na, nb = normalize_tok(a), normalize_tok(b)
-        cond1 = (th and th in na) and (ta and ta in nb)
-        cond2 = (th and th in nb) and (ta and ta in na)
-        return cond1 or cond2
+        h_in_a = teams_match_loosely(home_team, a)
+        a_in_b = teams_match_loosely(away_team, b)
+        h_in_b = teams_match_loosely(home_team, b)
+        a_in_a = teams_match_loosely(away_team, a)
+        return (h_in_a and a_in_b) or (h_in_b and a_in_a)
+
+    def add_item(d_str: str, eh: str, ea: str, hg_i: int, ag_i: int) -> None:
+        key = f"{d_str}_{eh.lower().strip()}_{ea.lower().strip()}_{hg_i}_{ag_i}"
+        if key not in seen_keys:
+            seen_keys.add(key)
+            h2h_items.append({
+                "date": d_str,
+                "home": eh,
+                "away": ea,
+                "home_goals": hg_i,
+                "away_goals": ag_i,
+            })
 
     if not df_comp.empty and {"home", "away", "home_goals", "away_goals"}.issubset(df_comp.columns):
         for _, row in df_comp.iterrows():
-            if same_pair(str(row["home"]), str(row["away"])):
-                d_str = str(row.get("date") or "")
-                key = f"{d_str}_{row['home']}_{row['away']}_{row['home_goals']}_{row['away_goals']}"
-                if key not in seen_keys:
-                    seen_keys.add(key)
-                    h2h_items.append({
-                        "date": d_str,
-                        "home": str(row["home"]),
-                        "away": str(row["away"]),
-                        "home_goals": int(row["home_goals"]),
-                        "away_goals": int(row["away_goals"]),
-                    })
+            eh = str(row["home"])
+            ea = str(row["away"])
+            if same_pair(eh, ea):
+                add_item(
+                    str(row.get("date") or ""),
+                    eh,
+                    ea,
+                    int(row["home_goals"]),
+                    int(row["away_goals"]),
+                )
 
-    if len(h2h_items) < 5 and th:
+    for q_team in [home_team, away_team]:
+        if len(h2h_items) >= 5:
+            break
         try:
-            r_s = requests.get(f"{THESPORTSDB_FREE_URL}/searchteams.php", params={"t": home_team}, timeout=6)
+            r_s = requests.get(f"{THESPORTSDB_FREE_URL}/searchteams.php", params={"t": q_team}, timeout=6)
             if r_s.status_code == 200:
-                teams = (r_s.json().get("teams") or [])
-                if teams:
-                    team_id = teams[0].get("idTeam")
-                    if team_id:
-                        r_l = requests.get(f"{THESPORTSDB_FREE_URL}/eventslast.php", params={"id": team_id}, timeout=6)
-                        if r_l.status_code == 200:
-                            for ev in (r_l.json().get("results") or []):
-                                eh = ev.get("strHomeTeam") or ""
-                                ea = ev.get("strAwayTeam") or ""
-                                hg = ev.get("intHomeScore")
-                                ag = ev.get("intAwayScore")
-                                if eh and ea and str(hg).isdigit() and str(ag).isdigit() and same_pair(eh, ea):
-                                    d_str = ev.get("dateEvent") or ""
-                                    key = f"{d_str}_{eh}_{ea}_{hg}_{ag}"
-                                    if key not in seen_keys:
-                                        seen_keys.add(key)
-                                        h2h_items.append({
-                                            "date": d_str,
-                                            "home": eh,
-                                            "away": ea,
-                                            "home_goals": int(hg),
-                                            "away_goals": int(ag),
-                                        })
+                teams = r_s.json().get("teams") or []
+                for tm in teams[:2]:
+                    team_id = tm.get("idTeam")
+                    if not team_id:
+                        continue
+                    r_l = requests.get(f"{THESPORTSDB_FREE_URL}/eventslast.php", params={"id": team_id}, timeout=6)
+                    if r_l.status_code == 200:
+                        for ev in (r_l.json().get("results") or []):
+                            eh = ev.get("strHomeTeam") or ""
+                            ea = ev.get("strAwayTeam") or ""
+                            hg = ev.get("intHomeScore")
+                            ag = ev.get("intAwayScore")
+                            if eh and ea and str(hg).isdigit() and str(ag).isdigit() and same_pair(eh, ea):
+                                add_item(ev.get("dateEvent") or "", eh, ea, int(hg), int(ag))
         except Exception:
             pass
 
@@ -794,10 +825,10 @@ def analyze_match_poisson(
         h_pts = []
         a_pts = []
         for item in h2h_list:
-            eh = (item.get("home") or "").lower()
+            eh = item.get("home") or ""
             hg_i = int(item.get("home_goals", 0))
             ag_i = int(item.get("away_goals", 0))
-            if home_team.lower() in eh:
+            if teams_match_loosely(home_team, eh):
                 h_pts.append(hg_i)
                 a_pts.append(ag_i)
             else:
