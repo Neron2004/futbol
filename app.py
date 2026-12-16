@@ -12,9 +12,9 @@ from scipy.stats import poisson
 import streamlit as st
 
 st.set_page_config(
-    page_title="BULLET — Pronósticos Poisson & Lectura IA",
-    page_icon="⚽",
-    layout="centered",
+    page_title="BULLET — Análisis Deportivo & Poisson",
+    page_icon="⚡",
+    layout="wide",
 )
 
 LOCAL_TZ = ZoneInfo("America/Tegucigalpa")
@@ -23,154 +23,203 @@ st.markdown(
     """
     <style>
     .stApp {
-        background-color: #0d1113;
+        background-color: #060b14;
         color: #f1f5f9;
     }
     header[data-testid="stHeader"] {
-        background-color: #0d1113;
+        background-color: #060b14;
     }
     section[data-testid="stSidebar"] {
-        background-color: #13181b;
-        border-right: 1px solid #1f272b;
+        background-color: #0b1220;
+        border-right: 1px solid #1a273b;
     }
-    .bullet-header {
+    .top-brand-bar {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 8px 4px 14px 4px;
-        border-bottom: 1px solid #1e2529;
-        margin-bottom: 14px;
-    }
-    .bullet-title {
-        font-size: 20px;
-        font-weight: 800;
-        letter-spacing: 1.5px;
-        color: #ffffff;
-    }
-    .bullet-badge-sub {
-        font-size: 11px;
-        color: #94a3b8;
-        background: #1a2125;
-        padding: 4px 10px;
-        border-radius: 999px;
-        border: 1px solid #283238;
-    }
-    .alert-banner {
-        background: #172116;
-        border: 1px solid #3f6212;
-        border-left: 4px solid #a3e635;
-        border-radius: 12px;
-        padding: 10px 14px;
-        margin-bottom: 10px;
-        font-size: 12px;
-        color: #ecfccb;
-    }
-    .ai-reading-box {
-        background: #12181c;
-        border: 1px solid #26333a;
-        border-left: 4px solid #38bdf8;
-        border-radius: 12px;
-        padding: 10px 14px;
-        margin: 8px 0 10px 0;
-        font-size: 13px;
-        line-height: 1.45;
-        color: #e2e8f0;
-    }
-    .league-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin: 18px 0 10px 4px;
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.6px;
-        color: #e2e8f0;
-        text-transform: uppercase;
-    }
-    .league-flag {
-        width: 22px;
-        height: 22px;
-        border-radius: 50%;
-        object-fit: cover;
-        background: #1e2529;
-    }
-    .match-row {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        background-color: #161c1f;
-        border: 1px solid #222a2f;
-        border-radius: 14px;
-        padding: 14px 16px;
-        margin-bottom: 6px;
-    }
-    .match-row.selected-card {
-        border-color: #a3e635;
-        background-color: #192218;
-    }
-    .match-left {
-        display: flex;
-        align-items: flex-start;
+        padding: 10px 6px 14px 6px;
+        border-bottom: 1px solid #162235;
+        margin-bottom: 16px;
         gap: 12px;
-        flex: 1;
-        min-width: 0;
+        flex-wrap: wrap;
     }
-    .match-time {
-        font-size: 13px;
-        font-weight: 600;
+    .brand-main {
+        font-size: 28px;
+        font-weight: 900;
+        color: #16e088;
+        letter-spacing: -0.5px;
+        line-height: 1.05;
+    }
+    .brand-sub {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
         color: #cbd5e1;
-        min-width: 48px;
-        text-align: center;
-        padding-top: 2px;
+        text-transform: uppercase;
+        margin-top: 3px;
     }
-    .match-time.live {
-        color: #fb923c;
+    .brand-formula {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 3px;
+    }
+    .brand-formula span {
+        color: #16e088;
+        font-weight: 700;
+    }
+    .right-status-pill {
+        background: #0d241c;
+        border: 1px solid #195c43;
+        color: #34d399;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 8px 14px;
+        border-radius: 10px;
+    }
+    .panel-box {
+        background: #0c1422;
+        border: 1px solid #1b293e;
+        border-radius: 14px;
+        padding: 14px;
+        margin-bottom: 12px;
+    }
+    .panel-title {
+        font-size: 14px;
         font-weight: 800;
+        color: #f8fafc;
+        margin-bottom: 2px;
     }
-    .teams-col {
+    .panel-desc {
+        font-size: 12px;
+        color: #8496b0;
+        margin-bottom: 10px;
+    }
+    .empty-stage {
+        background: #0b1320;
+        border: 1px solid #1a283d;
+        border-radius: 14px;
+        min-height: 250px;
         display: flex;
         flex-direction: column;
-        gap: 7px;
-        min-width: 0;
-        flex: 1;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 28px 18px;
+        color: #94a3b8;
     }
-    .team-line {
+    .empty-bolt {
+        font-size: 32px;
+        color: #475569;
+        margin-bottom: 10px;
+    }
+    .featured-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin: 14px 0 10px 2px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.7px;
+        color: #cbd5e1;
+        text-transform: uppercase;
+    }
+    .feat-card {
+        background: #0d1626;
+        border: 1px solid #1c2c44;
+        border-radius: 14px;
+        padding: 12px 14px;
+        margin-bottom: 8px;
+    }
+    .feat-card.active {
+        border-color: #16e088;
+        background: #0f1d24;
+    }
+    .badges-row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+    }
+    .badge-fav {
+        background: #132c1e;
+        border: 1px solid #22c55e;
+        color: #4ade80;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 8px;
+        border-radius: 999px;
+    }
+    .badge-val {
+        background: #12243a;
+        border: 1px solid #38bdf8;
+        color: #7dd3fc;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 8px;
+        border-radius: 999px;
+    }
+    .badge-bom {
+        background: #27163b;
+        border: 1px solid #a855f7;
+        color: #d8b4fe;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 8px;
+        border-radius: 999px;
+    }
+    .feat-league {
+        font-size: 10px;
+        font-weight: 700;
+        color: #7c8fa8;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+    }
+    .feat-team {
         display: flex;
         align-items: center;
         gap: 8px;
         font-size: 14px;
-        font-weight: 600;
+        font-weight: 700;
         color: #f8fafc;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        margin-bottom: 5px;
     }
-    .team-crest {
-        width: 20px;
-        height: 20px;
+    .feat-crest {
+        width: 18px;
+        height: 18px;
         object-fit: contain;
-        flex-shrink: 0;
     }
-    .top3-box {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        margin-top: 4px;
-        background: #12171a;
-        border: 1px solid #232c31;
-        border-radius: 10px;
-        padding: 7px 10px;
-    }
-    .top3-line {
-        font-size: 11px;
-        color: #cbd5e1;
+    .feat-foot {
         display: flex;
         justify-content: space-between;
-        gap: 8px;
-    }
-    .top3-line.rank1 {
-        color: #a3e635;
+        align-items: center;
+        font-size: 11px;
+        color: #38bdf8;
         font-weight: 700;
+        margin-top: 8px;
+        padding-top: 6px;
+        border-top: 1px solid #172438;
+    }
+    .ai-reading-box {
+        background: #0d1a2b;
+        border: 1px solid #1e3a5f;
+        border-left: 4px solid #16e088;
+        border-radius: 12px;
+        padding: 11px 14px;
+        margin: 8px 0 12px 0;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #e2e8f0;
+    }
+    .alert-banner {
+        background: #0d2219;
+        border: 1px solid #166534;
+        border-left: 4px solid #16e088;
+        border-radius: 10px;
+        padding: 9px 12px;
+        margin-bottom: 8px;
+        font-size: 12px;
+        color: #dcfce7;
     }
     .res-win {
         color: #4ade80;
@@ -182,82 +231,19 @@ st.markdown(
         font-weight: 800;
         margin-left: 4px;
     }
-    .mini-stats {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
-        margin-top: 4px;
-        font-size: 11px;
-        color: #94a3b8;
-    }
-    .mini-pill {
-        background: #1c2428;
-        border: 1px solid #29343a;
-        border-radius: 8px;
-        padding: 2px 7px;
-    }
-    .alert-pill {
-        background: #2a2412;
-        border: 1px solid #a16207;
-        color: #fde047;
-        border-radius: 8px;
-        padding: 2px 7px;
-        font-weight: 700;
-    }
-    .match-right {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 5px;
-        margin-left: 10px;
-    }
-    .stars-row {
-        font-size: 12px;
-        letter-spacing: 1px;
-        color: #facc15;
-    }
-    .stars-dim {
-        color: #334155;
-    }
-    .pick-box {
-        background: linear-gradient(180deg, #273618 0%, #1f2b14 100%);
-        border: 1px solid #3f5724;
-        border-radius: 10px;
-        padding: 6px 12px;
-        min-width: 112px;
-        text-align: center;
-    }
-    .pick-market {
-        font-size: 11px;
-        font-weight: 800;
-        color: #a3e635;
-        text-transform: uppercase;
-        letter-spacing: 0.4px;
-    }
-    .pick-odds {
-        font-size: 15px;
-        font-weight: 800;
-        color: #ffffff;
-        line-height: 1.2;
-    }
-    .pick-prob {
-        font-size: 11px;
-        font-weight: 600;
-        color: #94a3b8;
-    }
     div[data-testid="stButton"] > button[kind="secondary"] {
-        background-color: #161c1f !important;
+        background-color: #0e1726 !important;
         color: #cbd5e1 !important;
-        border: 1px solid #263036 !important;
-        border-radius: 12px !important;
+        border: 1px solid #1e2e47 !important;
+        border-radius: 10px !important;
         font-weight: 700 !important;
         font-size: 12px !important;
     }
     div[data-testid="stButton"] > button[kind="primary"] {
-        background-color: #a3e635 !important;
-        color: #0d1113 !important;
-        border: 1px solid #bef264 !important;
-        border-radius: 12px !important;
+        background-color: #16e088 !important;
+        color: #05110b !important;
+        border: 1px solid #4ade80 !important;
+        border-radius: 10px !important;
         font-weight: 800 !important;
         font-size: 12px !important;
     }
@@ -267,31 +253,31 @@ st.markdown(
 )
 
 FD_COMPETITIONS = {
-    "PL": ("INGLATERRA • PREMIER LEAGUE", "https://crests.football-data.org/770.svg"),
-    "PD": ("ESPAÑA • LALIGA", "https://crests.football-data.org/760.svg"),
-    "SD": ("ESPAÑA • LALIGA HYPERMOTION", "https://crests.football-data.org/760.svg"),
-    "BL1": ("ALEMANIA • BUNDESLIGA", "https://crests.football-data.org/759.svg"),
-    "SA": ("ITALIA • SERIE A", "https://crests.football-data.org/784.svg"),
-    "FL1": ("FRANCIA • LIGUE 1", "https://crests.football-data.org/773.svg"),
-    "ELC": ("INGLATERRA • CHAMPIONSHIP", "https://crests.football-data.org/770.svg"),
-    "DED": ("PAÍSES BAJOS • EREDIVISIE", "https://crests.football-data.org/8601.svg"),
-    "PPL": ("PORTUGAL • PRIMEIRA LIGA", "https://crests.football-data.org/765.svg"),
-    "BSA": ("BRASIL • BRASILEIRÃO SÉRIE A", "https://crests.football-data.org/764.svg"),
-    "CL": ("EUROPA • CHAMPIONS LEAGUE", "https://crests.football-data.org/CL.png"),
-    "EC": ("EUROPA • EUROCOPA", "https://crests.football-data.org/EUR.svg"),
-    "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
+    "PL": ("Premier League", "https://crests.football-data.org/770.svg"),
+    "PD": ("LaLiga", "https://crests.football-data.org/760.svg"),
+    "SD": ("LaLiga Hypermotion", "https://crests.football-data.org/760.svg"),
+    "BL1": ("Bundesliga", "https://crests.football-data.org/759.svg"),
+    "SA": ("Serie A", "https://crests.football-data.org/784.svg"),
+    "FL1": ("Ligue 1", "https://crests.football-data.org/773.svg"),
+    "ELC": ("Championship", "https://crests.football-data.org/770.svg"),
+    "DED": ("Eredivisie", "https://crests.football-data.org/8601.svg"),
+    "PPL": ("Primeira Liga", "https://crests.football-data.org/765.svg"),
+    "BSA": ("Brasileirão Série A", "https://crests.football-data.org/764.svg"),
+    "CL": ("Champions League", "https://crests.football-data.org/CL.png"),
+    "EC": ("Eurocopa", "https://crests.football-data.org/EUR.svg"),
+    "WC": ("Copa Mundial", "https://crests.football-data.org/qatar.png"),
 }
 
 CUP_META = {
-    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"], ""),
-    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", [], ""),
-    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa", [], ""),
-    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup", ["eng.league_cup"], ""),
-    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", [], ""),
-    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", [], ""),
-    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", [], ""),
-    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", ["ned.dutch_cup", "ned.knvb"], ""),
-    "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"], ""),
+    "UWCL": ("Champions League Fem.", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"], ""),
+    "CDR": ("Copa del Rey", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", [], ""),
+    "FAC": ("FA Cup", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa", [], ""),
+    "EFL": ("Copa de la Liga Inglesa", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup", ["eng.league_cup"], ""),
+    "DFB": ("DFB-Pokal", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", [], ""),
+    "CIT": ("Coppa Italia", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", [], ""),
+    "CDF": ("Coupe de France", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", [], ""),
+    "KNVB": ("Copa Países Bajos", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", ["ned.dutch_cup", "ned.knvb"], ""),
+    "TACA": ("Taça de Portugal", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"], ""),
 }
 
 OPENFOOTBALL_MULTI_URLS: dict[str, list[str]] = {
@@ -885,7 +871,7 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
             sources_used.append(f"open-matchday 26/27 ({len(omd_sub)})")
 
     if not sources_used:
-        sources_used.append("Sin historial cargado (solo promedio neutral)")
+        sources_used.append("Sin historial cargado (promedio neutral)")
 
     return pd.DataFrame(rows), sources_used
 
@@ -1440,12 +1426,23 @@ def analyze_match_poisson(
     elif (injury_home_penalty + injury_away_penalty) > 0:
         alerts.append("🩺 Bajas/lesiones aplicadas al modelo (alineación ajustada)")
 
+    tags: list[str] = []
+    if prob >= 0.68:
+        tags.append("FAVORITO")
+    if best_pick["ev"] >= 0.03:
+        tags.append("VALOR")
+    if fair_odds >= 1.85 and prob >= 0.45:
+        tags.append("BOMBA")
+    if not tags:
+        tags.append("FAVORITO")
+
     return {
         "market": best_mkt,
         "odds": fair_odds,
         "prob": prob,
         "ev": best_pick["ev"],
         "stars": stars,
+        "tags": tags,
         "top_picks": top_picks,
         "lam_h": lam_h,
         "lam_a": lam_a,
@@ -1543,6 +1540,18 @@ def build_manual_cup_match(comp_code: str, home_n: str, away_n: str, time_str: s
     }
 
 
+def render_badges_html(tags: list[str]) -> str:
+    parts = []
+    for t in tags:
+        if t == "FAVORITO":
+            parts.append('<span class="badge-fav">★ FAVORITO</span>')
+        elif t == "VALOR":
+            parts.append('<span class="badge-val">🎯 VALOR</span>')
+        elif t == "BOMBA":
+            parts.append('<span class="badge-bom">💣 BOMBA</span>')
+    return f'<div class="badges-row">{"".join(parts)}</div>'
+
+
 def main() -> None:
     if "selected_leagues" not in st.session_state:
         st.session_state.selected_leagues = DEFAULT_LEAGUES.copy()
@@ -1552,8 +1561,8 @@ def main() -> None:
         st.session_state.only_live = False
     if "custom_matches" not in st.session_state:
         st.session_state.custom_matches = []
-    if "active_match_label" not in st.session_state:
-        st.session_state.active_match_label = None
+    if "active_match_key" not in st.session_state:
+        st.session_state.active_match_key = None
     if "risk_profile" not in st.session_state:
         st.session_state.risk_profile = "Conservador (@1.15+)"
 
@@ -1602,10 +1611,18 @@ def main() -> None:
             key="selected_leagues",
             format_func=lambda c: ALL_COMPETITIONS[c][0],
         )
-        search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON + LECTURA IA + LIVE • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        """
+        <div class="top-brand-bar">
+            <div>
+                <div class="brand-main">BULLET.io</div>
+                <div class="brand-sub">INTELIGENCIA ARTIFICIAL ESPECIALIZADA EN ANÁLISIS DEPORTIVOS</div>
+                <div class="brand-formula"><span>Nuestra fórmula del éxito:</span> Estadísticas y cuotas en vivo + modelos Poisson propios + lectura IA.</div>
+            </div>
+            <div class="right-status-pill">⚡ Análisis Gratis Activo</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
@@ -1614,20 +1631,6 @@ def main() -> None:
     today_local = now_local.date()
     date_options = [today_local + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
     chosen_date = date_options[st.session_state.selected_day_idx]
-
-    cols_days = st.columns(5)
-    for idx, d in enumerate(date_options):
-        label = "HOY" if d == today_local else f"{DAYS_ES[d.weekday()]} {d.day}"
-        is_active = st.session_state.selected_day_idx == idx and not st.session_state.only_live
-        if cols_days[idx].button(
-            label,
-            key=f"day_{idx}",
-            use_container_width=True,
-            type="primary" if is_active else "secondary",
-        ):
-            st.session_state.selected_day_idx = idx
-            st.session_state.only_live = False
-            st.rerun()
 
     fd_matches = []
     if api_token:
@@ -1658,21 +1661,46 @@ def main() -> None:
     all_matches = external_sources + synced_cup_and_custom
     live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED")]
 
-    col_live, _ = st.columns([1.4, 3.6])
-    with col_live:
-        if st.button(
+    left_col, right_col = st.columns([1.15, 2.35], gap="large")
+
+    evaluated_log: list[dict] = []
+    push_alerts_log: list[str] = []
+    analyzed_entries: list[dict] = []
+
+    with left_col:
+        st.markdown(
+            '<div class="panel-box"><div class="panel-title">📅 PARTIDOS DISPONIBLES</div>'
+            '<div class="panel-desc">Elige fecha, liga y toca un partido para analizarlo</div>',
+            unsafe_allow_html=True,
+        )
+        cols_days = st.columns(5)
+        for idx, d in enumerate(date_options):
+            label = "HOY" if d == today_local else f"{DAYS_ES[d.weekday()]}{d.day}"
+            is_active = st.session_state.selected_day_idx == idx and not st.session_state.only_live
+            if cols_days[idx].button(
+                label,
+                key=f"day_{idx}",
+                use_container_width=True,
+                type="primary" if is_active else "secondary",
+            ):
+                st.session_state.selected_day_idx = idx
+                st.session_state.only_live = False
+                st.rerun()
+
+        c_l1, c_l2 = st.columns([1.2, 1.8])
+        if c_l1.button(
             f"🟠 LIVE {len(live_matches)}",
             use_container_width=True,
             type="primary" if st.session_state.only_live else "secondary",
         ):
             st.session_state.only_live = not st.session_state.only_live
             st.rerun()
+        search_team = c_l2.text_input("Buscar", placeholder="Equipo o liga...", label_visibility="collapsed")
+        st.markdown("</div>", unsafe_allow_html=True)
 
-    query = search_team.strip().lower()
-
-    def filter_for_date(target_day) -> list[dict]:
-        res = []
+        query = search_team.strip().lower()
         seen_ids: set[str] = set()
+        day_matches: list[dict] = []
         for m in all_matches:
             comp_code = m.get("competition", {}).get("code")
             if selected_leagues and comp_code not in selected_leagues:
@@ -1684,221 +1712,228 @@ def main() -> None:
             if st.session_state.only_live:
                 if status_val not in ("IN_PLAY", "PAUSED"):
                     continue
-            elif target_day is not None:
-                if local_dt is None or local_dt.date() != target_day:
-                    continue
+            elif local_dt is None or local_dt.date() != chosen_date:
+                continue
+
             h_name = m.get("homeTeam", {}).get("name") or m.get("homeTeam", {}).get("shortName") or ""
             a_name = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
-            if query and query not in h_name.lower() and query not in a_name.lower():
+            comp_title = ALL_COMPETITIONS.get(comp_code or "", (comp_code or "", ""))[0]
+            if query and query not in h_name.lower() and query not in a_name.lower() and query not in comp_title.lower():
                 continue
 
             dedup_key = f"{comp_code}_{h_name.lower()}_{a_name.lower()}_{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
             if dedup_key in seen_ids:
                 continue
             seen_ids.add(dedup_key)
-            res.append(m)
-        return res
+            day_matches.append(m)
 
-    day_matches = filter_for_date(None if st.session_state.only_live else chosen_date)
-
-    evaluated_log: list[dict] = []
-    push_alerts_log: list[str] = []
-
-    if not day_matches:
-        st.info(f"No hay partidos programados para el {chosen_date.strftime('%d/%m/%Y')} con los filtros actuales.")
-    else:
         grouped: dict[str, list[dict]] = {}
         for m in day_matches:
             comp_code = m.get("competition", {}).get("code") or "OTRO"
             grouped.setdefault(comp_code, []).append(m)
 
         for comp_code, matches_in_comp in grouped.items():
-            title, flag = ALL_COMPETITIONS.get(comp_code, (comp_code, ""))
-            flag_html = f'<img class="league-flag" src="{html.escape(flag)}" alt="">' if flag else ""
+            title, _ = ALL_COMPETITIONS.get(comp_code, (comp_code, ""))
+            with st.expander(f"{title} ({len(matches_in_comp)})", expanded=len(grouped) <= 4):
+                df_hist, sources_used = fetch_finished_by_comp_with_meta(comp_code, api_token)
+                is_cup = comp_code in CUP_CODES
+
+                for m in matches_in_comp:
+                    h_name = m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "Local"
+                    a_name = m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "Visita"
+                    h_crest = m.get("homeTeam", {}).get("crest") or ""
+                    a_crest = m.get("awayTeam", {}).get("crest") or ""
+                    status = str(m.get("status") or "TIMED").upper()
+                    local_dt = parse_local_dt(m.get("utcDate", ""))
+
+                    ft = m.get("score", {}).get("fullTime", {})
+                    hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
+                    ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+
+                    elapsed_min = ((now_local - local_dt).total_seconds() / 60.0) if local_dt is not None else 0.0
+                    explicit_finished = any(k in status for k in ("FINISHED", "FT", "FINAL", "AWARDED"))
+                    is_finished = explicit_finished or (elapsed_min >= 1.0 and (hg_val + ag_val) > 0 and status not in ("TIMED", "SCHEDULED"))
+                    is_live_match = (not is_finished) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed_min < 120.0 and (hg_val + ag_val) > 0))
+                    est_min = int(np.clip(elapsed_min, 1, 90)) if is_live_match else 45
+
+                    h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist, df_custom_hist)
+                    pred = analyze_match_poisson(
+                        df_hist,
+                        h2h_list,
+                        h_name,
+                        a_name,
+                        is_cup=is_cup,
+                        risk_profile=risk_profile,
+                        is_live=is_live_match,
+                        live_hg=hg_val,
+                        live_ag=ag_val,
+                        live_min=est_min,
+                        injury_home_penalty=inj_h,
+                        injury_away_penalty=inj_a,
+                        weather_impact=weather_opt,
+                    )
+                    h_form, h_rest = compute_team_form_and_rest(df_hist, h_name, chosen_date.isoformat())
+                    a_form, a_rest = compute_team_form_and_rest(df_hist, a_name, chosen_date.isoformat())
+                    ai_summary = build_ai_summary(
+                        h_name, a_name, pred["market"], pred["prob"], pred["ev"] * 100.0,
+                        pred["lam_h"], pred["lam_a"], pred["exp_total_goals"], h_form, a_form,
+                        len(h2h_list), is_live_match, hg_val, ag_val,
+                    )
+
+                    top1_hit = evaluate_market_hit(pred["market"], hg_val, ag_val) if is_finished else None
+                    if is_finished:
+                        evaluated_log.append({
+                            "prob": pred["prob"],
+                            "odds": pred["odds"],
+                            "hit": bool(top1_hit),
+                        })
+
+                    for al in pred["alerts"]:
+                        push_alerts_log.append(f"<b>{html.escape(h_name)} vs {html.escape(a_name)}:</b> {html.escape(al)}")
+
+                    m_key = f"{m.get('id', '')}_{h_name}_{a_name}"
+                    time_lbl = f"FT {hg_val}-{ag_val}" if is_finished else (
+                        f"LIVE {hg_val}-{ag_val}" if is_live_match else (local_dt.strftime("%H:%M") if local_dt else "--:--")
+                    )
+
+                    analyzed_entries.append({
+                        "key": m_key,
+                        "comp_code": comp_code,
+                        "comp_title": title,
+                        "h_name": h_name,
+                        "a_name": a_name,
+                        "h_crest": h_crest,
+                        "a_crest": a_crest,
+                        "time_lbl": time_lbl,
+                        "is_finished": is_finished,
+                        "is_live": is_live_match,
+                        "top1_hit": top1_hit,
+                        "pred": pred,
+                        "h_form": h_form,
+                        "h_rest": h_rest,
+                        "a_form": a_form,
+                        "a_rest": a_rest,
+                        "ai_summary": ai_summary,
+                        "sources_used": sources_used,
+                    })
+
+                    is_cur = st.session_state.active_match_key == m_key
+                    if st.button(
+                        f"{time_lbl} • {h_name} vs {a_name} ({pred['market']} @{pred['odds']:.2f})",
+                        key=f"pick_left_{m_key}",
+                        use_container_width=True,
+                        type="primary" if is_cur else "secondary",
+                    ):
+                        st.session_state.active_match_key = m_key
+                        st.rerun()
+
+    with right_col:
+        selected_entry = next(
+            (e for e in analyzed_entries if e["key"] == st.session_state.active_match_key),
+            None,
+        )
+
+        if selected_entry is None:
             st.markdown(
-                f'<div class="league-header">{flag_html}<span>{html.escape(title)}</span></div>',
+                '<div class="empty-stage">'
+                '<div class="empty-bolt">⚡</div>'
+                '<div style="font-size:15px;font-weight:700;color:#cbd5e1;">Selecciona un partido en la izquierda o en los destacados</div>'
+                '<div style="font-size:12px;margin-top:6px;">Verás la lectura IA, probabilidades Poisson, mercados ampliados, H2H y comparador de cuotas.</div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            p = selected_entry["pred"]
+            badge_res = ""
+            if selected_entry["is_finished"]:
+                badge_res = '<span class="res-win">✔</span>' if selected_entry["top1_hit"] else '<span class="res-loss">✖</span>'
+
+            st.markdown('<div class="panel-box">', unsafe_allow_html=True)
+            st.markdown(render_badges_html(p["tags"]), unsafe_allow_html=True)
+            st.markdown(
+                f'<div style="font-size:18px;font-weight:800;color:#ffffff;">'
+                f'{html.escape(selected_entry["h_name"])} vs {html.escape(selected_entry["a_name"])} '
+                f'<span style="font-size:13px;color:#94a3b8;">({html.escape(selected_entry["time_lbl"])})</span></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div class="ai-reading-box"><b>Lectura IA:</b> {html.escape(selected_entry["ai_summary"])}</div>',
                 unsafe_allow_html=True,
             )
 
-            df_hist, sources_used = fetch_finished_by_comp_with_meta(comp_code, api_token)
-            is_cup = comp_code in CUP_CODES
+            m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+            m_col1.metric("Pick Principal", f"{p['market']}")
+            m_col2.metric("Cuota Ref.", f"@{p['odds']:.2f}")
+            m_col3.metric("Probabilidad", f"{p['prob']*100:.0f}%")
+            m_col4.metric("EV Estimado", f"{p['ev']*100:+.1f}%")
 
-            for m in matches_in_comp:
-                h_name = m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "Local"
-                a_name = m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "Visita"
-                h_crest = m.get("homeTeam", {}).get("crest") or ""
-                a_crest = m.get("awayTeam", {}).get("crest") or ""
-                status = str(m.get("status") or "TIMED").upper()
-                local_dt = parse_local_dt(m.get("utcDate", ""))
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Local (1)", f"{p['p_home']*100:.1f}%")
+            c2.metric("Empate (X)", f"{p['p_draw']*100:.1f}%")
+            c3.metric("Visita (2)", f"{p['p_away']*100:.1f}%")
 
-                ft = m.get("score", {}).get("fullTime", {})
-                hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
-                ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+            st.caption(
+                f"λ Local: {p['lam_h']:.2f} | λ Visita: {p['lam_a']:.2f} | xG Total: {p['exp_total_goals']:.2f} | "
+                f"+1.5: {p['p_over_15']*100:.0f}% | +2.5: {p['p_over_25']*100:.0f}% | -3.5: {p['p_under_35']*100:.0f}%"
+            )
+            st.write(
+                f"**Mercados extra:** BTTS Sí {p['p_btts']*100:.0f}% / No {p['p_btts_no']*100:.0f}% • "
+                f"Hándicap -1 Local: {p['p_hcap_h_minus1']*100:.0f}% / +1.5 Visita: {p['p_hcap_a_plus15']*100:.0f}%"
+            )
+            top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in p["top_scores"]])
+            st.write(f"**Marcadores exactos más probables:** {top_str}")
+            st.write(
+                f"**Contexto:** Forma {selected_entry['h_name']}: `{selected_entry['h_form']}` (descanso {selected_entry['h_rest']}) | "
+                f"Forma {selected_entry['a_name']}: `{selected_entry['a_form']}` (descanso {selected_entry['a_rest']}) | Clima: `{weather_opt}`"
+            )
+            st.write(f"**Lectura de marcador cerrado:** {p['risk_note']}")
 
-                elapsed_min = ((now_local - local_dt).total_seconds() / 60.0) if local_dt is not None else 0.0
-                explicit_finished = any(k in status for k in ("FINISHED", "FT", "FINAL", "AWARDED"))
-                is_finished = explicit_finished or (elapsed_min >= 1.0 and (hg_val + ag_val) > 0 and status not in ("TIMED", "SCHEDULED"))
-                is_live_match = (not is_finished) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed_min < 120.0 and (hg_val + ag_val) > 0))
-                est_min = int(np.clip(elapsed_min, 1, 90)) if is_live_match else 45
-
-                if is_finished:
-                    time_html = f'<div class="match-time">FT<br>{hg_val}-{ag_val}</div>'
-                elif is_live_match:
-                    time_html = f'<div class="match-time live">LIVE<br>{hg_val}-{ag_val}</div>'
-                else:
-                    hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
-                    time_html = f'<div class="match-time">{hora_txt}</div>'
-
-                h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist, df_custom_hist)
-                pred = analyze_match_poisson(
-                    df_hist,
-                    h2h_list,
-                    h_name,
-                    a_name,
-                    is_cup=is_cup,
-                    risk_profile=risk_profile,
-                    is_live=is_live_match,
-                    live_hg=hg_val,
-                    live_ag=ag_val,
-                    live_min=est_min,
-                    injury_home_penalty=inj_h,
-                    injury_away_penalty=inj_a,
-                    weather_impact=weather_opt,
+            if p["h2h_list"]:
+                h2h_txt = " | ".join(
+                    [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in p["h2h_list"]]
                 )
+                st.write(f"**Últimos enfrentamientos directos reales ({len(p['h2h_list'])}/5):** {h2h_txt}")
+            else:
+                st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las fuentes gratuitas.")
 
-                h_form, h_rest = compute_team_form_and_rest(df_hist, h_name, chosen_date.isoformat())
-                a_form, a_rest = compute_team_form_and_rest(df_hist, a_name, chosen_date.isoformat())
-                ai_summary = build_ai_summary(
-                    h_name,
-                    a_name,
-                    pred["market"],
-                    pred["prob"],
-                    pred["ev"] * 100.0,
-                    pred["lam_h"],
-                    pred["lam_a"],
-                    pred["exp_total_goals"],
-                    h_form,
-                    a_form,
-                    len(h2h_list),
-                    is_live_match,
-                    hg_val,
-                    ag_val,
-                )
+            st.markdown("**Comparador de cuotas y EV**")
+            st.dataframe(pd.DataFrame(p["odds_comp"]), hide_index=True, use_container_width=True)
+            st.caption(
+                f"Fuentes: {', '.join(selected_entry['sources_used'])} | Histórico: {p['hist_total']} partidos {badge_res}"
+            )
+            st.markdown("</div>", unsafe_allow_html=True)
 
-                stars_filled = "★" * pred["stars"]
-                stars_empty = "★" * (5 - pred["stars"])
-                stars_html = f'<span class="stars-row">{stars_filled}<span class="stars-dim">{stars_empty}</span></span>'
+        st.markdown(
+            f'<div class="featured-header"><span>⚡ PRONÓSTICOS DESTACADOS ({len(analyzed_entries)})</span>'
+            f'<span>{chosen_date.strftime("%d/%m/%Y")}</span></div>',
+            unsafe_allow_html=True,
+        )
 
-                h_img = f'<img class="team-crest" src="{html.escape(h_crest)}" alt="">' if h_crest else ""
-                a_img = f'<img class="team-crest" src="{html.escape(a_crest)}" alt="">' if a_crest else ""
-
-                top1_hit = evaluate_market_hit(pred["market"], hg_val, ag_val) if is_finished else None
-                top1_badge = ""
-                if is_finished:
-                    top1_badge = '<span class="res-win">✔</span>' if top1_hit else '<span class="res-loss">✖</span>'
-                    evaluated_log.append({
-                        "prob": pred["prob"],
-                        "odds": pred["odds"],
-                        "hit": bool(top1_hit),
-                    })
-
-                for al in pred["alerts"]:
-                    push_alerts_log.append(f"<b>{html.escape(h_name)} vs {html.escape(a_name)}:</b> {html.escape(al)}")
-
-                top3_lines_html = ""
-                for idx_p, pk in enumerate(pred["top_picks"], start=1):
-                    r_cls = " rank1" if idx_p == 1 else ""
-                    badge_html = top1_badge if idx_p == 1 else ""
-                    top3_lines_html += (
-                        f'<div class="top3-line{r_cls}">'
-                        f'<span>#{idx_p} {html.escape(pk["market"])}{badge_html}</span>'
-                        f'<span>@{pk["odds"]:.2f} • {pk["prob"]*100:.0f}% prob</span>'
-                        f'</div>'
-                    )
-
-                alert_pill_html = (
-                    f'<span class="alert-pill">{html.escape(pred["alerts"][0])}</span>'
-                    if pred["alerts"] else ""
-                )
-
-                match_key = f"{m.get('id', '')}_{h_name}_{a_name}"
-                is_selected = st.session_state.active_match_label == match_key
-                selected_cls = " selected-card" if is_selected else ""
-
-                card_html = (
-                    f'<div class="match-row{selected_cls}">'
-                    f'<div class="match-left">'
-                    f'{time_html}'
-                    f'<div class="teams-col">'
-                    f'<div class="team-line">{h_img}<span>{html.escape(h_name)}</span></div>'
-                    f'<div class="team-line">{a_img}<span>{html.escape(a_name)}</span></div>'
-                    f'<div class="top3-box">{top3_lines_html}</div>'
-                    f'<div class="mini-stats">'
-                    f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
-                    f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
-                    f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
-                    f'<span class="mini-pill">H2H: {len(h2h_list)}/5</span>'
-                    f'{alert_pill_html}'
-                    f'</div>'
-                    f'</div>'
-                    f'</div>'
-                    f'<div class="match-right">'
-                    f'{stars_html}'
-                    f'<div class="pick-box">'
-                    f'<div class="pick-market">{html.escape(pred["market"])}{top1_badge}</div>'
-                    f'<div class="pick-odds">@{pred["odds"]:.2f}</div>'
-                    f'<div class="pick-prob">{pred["prob"]*100:.0f}% prob</div>'
-                    f'</div>'
-                    f'</div>'
-                    f'</div>'
-                )
-                st.markdown(card_html, unsafe_allow_html=True)
-
-                if st.button(f"Ver detalle Poisson: {h_name} vs {a_name}", key=f"btn_{match_key}", use_container_width=True):
-                    st.session_state.active_match_label = None if is_selected else match_key
-                    st.rerun()
-
-                if st.session_state.active_match_label == match_key:
+        if analyzed_entries:
+            feat_slice = analyzed_entries[:6]
+            f_cols = st.columns(3)
+            for idx_f, item in enumerate(feat_slice):
+                with f_cols[idx_f % 3]:
+                    h_img = f'<img class="feat-crest" src="{html.escape(item["h_crest"])}" alt="">' if item["h_crest"] else ""
+                    a_img = f'<img class="feat-crest" src="{html.escape(item["a_crest"])}" alt="">' if item["a_crest"] else ""
+                    act_cls = " active" if item["key"] == st.session_state.active_match_key else ""
                     st.markdown(
-                        f'<div class="ai-reading-box"><b>Lectura IA:</b> {html.escape(ai_summary)}</div>',
+                        f'<div class="feat-card{act_cls}">'
+                        f'{render_badges_html(item["pred"]["tags"])}'
+                        f'<div class="feat-league">{html.escape(item["comp_title"])}</div>'
+                        f'<div class="feat-team">{h_img}<span>{html.escape(item["h_name"])}</span></div>'
+                        f'<div class="feat-team">{a_img}<span>{html.escape(item["a_name"])}</span></div>'
+                        f'<div class="feat-foot"><span>{html.escape(item["time_lbl"])} • {item["pred"]["market"]}</span><span>CONSULTAR →</span></div>'
+                        f"</div>",
                         unsafe_allow_html=True,
                     )
-                    c1, c2, c3 = st.columns(3)
-                    c1.metric("Local (1)", f"{pred['p_home']*100:.1f}%")
-                    c2.metric("Empate (X)", f"{pred['p_draw']*100:.1f}%")
-                    c3.metric("Visita (2)", f"{pred['p_away']*100:.1f}%")
-
-                    st.caption(
-                        f"λ Local: {pred['lam_h']:.2f} | λ Visita: {pred['lam_a']:.2f} | "
-                        f"+1.5: {pred['p_over_15']*100:.0f}% | +2.5: {pred['p_over_25']*100:.0f}% | -3.5: {pred['p_under_35']*100:.0f}%"
-                    )
-                    st.write(
-                        f"**Mercados extra:** BTTS Sí {pred['p_btts']*100:.0f}% / No {pred['p_btts_no']*100:.0f}% • "
-                        f"Hándicap -1 Local: {pred['p_hcap_h_minus1']*100:.0f}% / +1.5 Visita: {pred['p_hcap_a_plus15']*100:.0f}%"
-                    )
-                    top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
-                    st.write(f"**Marcadores exactos más probables:** {top_str}")
-                    st.write(
-                        f"**Contexto:** Forma {h_name}: `{h_form}` (descanso {h_rest}) | "
-                        f"Forma {a_name}: `{a_form}` (descanso {a_rest}) | Clima: `{weather_opt}`"
-                    )
-                    st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
-
-                    if h2h_list:
-                        h2h_txt = " | ".join(
-                            [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in h2h_list]
-                        )
-                        st.write(f"**Últimos enfrentamientos directos reales ({len(h2h_list)}/5):** {h2h_txt}")
-                    else:
-                        st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las fuentes gratuitas consultadas para este cruce.")
-
-                    st.markdown("**Comparador de cuotas y EV**")
-                    st.dataframe(pd.DataFrame(pred["odds_comp"]), hide_index=True, use_container_width=True)
-
-                    st.caption(
-                        f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
-                        f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
-                    )
+                    if st.button(
+                        f"Analizar {item['h_name'][:10]} vs {item['a_name'][:10]}",
+                        key=f"feat_btn_{item['key']}",
+                        use_container_width=True,
+                    ):
+                        st.session_state.active_match_key = item["key"]
+                        st.rerun()
 
     st.markdown("---")
     st.subheader("🔔 Alertas Push Activas")
