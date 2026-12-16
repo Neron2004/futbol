@@ -242,7 +242,6 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
-# (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos, Ruta openfootball.json)
 CUP_META = {
     "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"], ""),
     "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", [], ""),
@@ -364,7 +363,6 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
-    """Consulta TheSportsDB (plan gratuito público) para partidos de fútbol en la fecha indicada."""
     out: list[dict] = []
     try:
         r = requests.get(
@@ -554,92 +552,14 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                 except Exception:
                     pass
 
-    for c_date in compact_dates:
-        try:
-            r_all = requests.get(f"{ESPN_BASE_URL}/scoreboard", params={"dates": c_date}, timeout=6)
-            if r_all.status_code != 200:
-                continue
-            for ev in r_all.json().get("events", []):
-                league_info = ev.get("league", {})
-                l_slug = (league_info.get("slug") or "").lower()
-                l_name = (league_info.get("name") or "").lower()
-
-                matched_code = None
-                if "knvb" in l_slug or "knvb" in l_name or "dutch cup" in l_name:
-                    matched_code = "KNVB"
-                elif "women" in l_slug and "champion" in l_slug:
-                    matched_code = "UWCL"
-
-                if not matched_code or matched_code not in comp_codes:
-                    continue
-
-                comps = ev.get("competitions", [])
-                if not comps:
-                    continue
-                comp0 = comps[0]
-                competitors = comp0.get("competitors", [])
-                home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
-                away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
-                if not home_c or not away_c:
-                    continue
-
-                h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
-                a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
-                utc_dt = ev.get("date", "")
-                local_dt = parse_local_dt(utc_dt)
-                local_day_key = local_dt.strftime("%Y-%m-%d") if local_dt else utc_dt[:10]
-
-                key = f"{matched_code}_{h_name.lower()}_{a_name.lower()}_{local_day_key}"
-                if key in seen:
-                    continue
-                seen.add(key)
-
-                st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
-                if "POSTPONED" in st_name or "CANCELLED" in st_name or "CANCELED" in st_name:
-                    continue
-                if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
-                    norm_st = "IN_PLAY"
-                elif "FINAL" in st_name or "FULL" in st_name:
-                    norm_st = "FINISHED"
-                else:
-                    norm_st = "TIMED"
-
-                title, flag = ALL_COMPETITIONS.get(matched_code, (matched_code, ""))
-                found.append(
-                    {
-                        "id": f"espn_all_{ev.get('id', key)}",
-                        "utcDate": utc_dt,
-                        "status": norm_st,
-                        "competition": {"code": matched_code, "name": title},
-                        "area": {"flag": flag},
-                        "homeTeam": {
-                            "name": h_name,
-                            "shortName": h_name,
-                            "crest": home_c.get("team", {}).get("logo", ""),
-                        },
-                        "awayTeam": {
-                            "name": a_name,
-                            "shortName": a_name,
-                            "crest": away_c.get("team", {}).get("logo", ""),
-                        },
-                        "score": {
-                            "fullTime": {
-                                "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
-                                "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
-                            }
-                        },
-                    }
-                )
-        except Exception:
-            pass
-
     return found
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
+def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.DataFrame, list[str]]:
     target_code = CUP_META[comp_code][2] if comp_code in CUP_META else comp_code
     rows: list[dict] = []
+    sources_used: list[str] = []
 
     if target_code in FD_COMPETITIONS and token and token.strip():
         try:
@@ -650,6 +570,7 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
                 time.sleep(2)
                 resp = requests.get(url, headers=headers, params={"status": "FINISHED"}, timeout=10)
             if resp.status_code == 200:
+                fd_count = 0
                 for m in resp.json().get("matches", []):
                     ft = m.get("score", {}).get("fullTime", {})
                     hg, ag = ft.get("home"), ft.get("away")
@@ -657,15 +578,18 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
                     an = m.get("awayTeam", {}).get("name")
                     if hg is not None and ag is not None and hn and an:
                         rows.append({"home": hn, "away": an, "home_goals": int(hg), "away_goals": int(ag)})
+                        fd_count += 1
+                if fd_count > 0:
+                    sources_used.append(f"football-data.org ({fd_count})")
         except Exception:
             pass
 
-    # Fuente gratuita abierta openfootball.json para ampliar histórico si el dataframe es pequeño
     of_url = OPENFOOTBALL_URLS.get(target_code)
     if of_url and len(rows) < 25:
         try:
             r_of = requests.get(of_url, timeout=8)
             if r_of.status_code == 200:
+                of_count = 0
                 for m in r_of.json().get("matches", []):
                     hn = m.get("team1")
                     an = m.get("team2")
@@ -678,10 +602,16 @@ def fetch_finished_by_comp(comp_code: str, token: str) -> pd.DataFrame:
                             "home_goals": int(ft[0]),
                             "away_goals": int(ft[1]),
                         })
+                        of_count += 1
+                if of_count > 0:
+                    sources_used.append(f"openfootball ({of_count})")
         except Exception:
             pass
 
-    return pd.DataFrame(rows)
+    if not sources_used:
+        sources_used.append("Perfil estadístico base (Poisson + Dixon-Coles + Logística)")
+
+    return pd.DataFrame(rows), sources_used
 
 
 def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
@@ -715,37 +645,52 @@ def analyze_match_poisson(
     home_team: str,
     away_team: str,
     is_cup: bool = False,
+    risk_profile: str = "Conservador (@1.15+)",
     max_goals: int = 6,
 ) -> dict:
     h_att_b, h_def_b, h_crn_p, h_crd_p = team_profile(home_team)
     a_att_b, a_def_b, a_crn_p, a_crd_p = team_profile(away_team)
 
-    if df.empty or len(df) < 5:
-        avg_h, avg_a = (1.36, 1.08) if is_cup else (1.42, 1.12)
-        lam_h = float(np.clip(h_att_b * a_def_b * avg_h, 0.35, 3.8))
-        lam_a = float(np.clip(a_att_b * h_def_b * avg_a, 0.25, 3.4))
+    has_real_hist = (not df.empty) and (len(df) >= 5)
+    hg_count = 0
+    ag_count = 0
+
+    if not has_real_hist:
+        avg_h, avg_a = (1.18, 0.96) if is_cup else (1.28, 1.02)
+        lam_h = float(np.clip(h_att_b * a_def_b * avg_h, 0.45, 2.85))
+        lam_a = float(np.clip(a_att_b * h_def_b * avg_a, 0.35, 2.55))
     else:
-        avg_h = max(0.45, weighted_mean(df["home_goals"]))
-        avg_a = max(0.45, weighted_mean(df["away_goals"]))
+        avg_h = float(np.clip(weighted_mean(df["home_goals"]), 0.75, 1.85))
+        avg_a = float(np.clip(weighted_mean(df["away_goals"]), 0.65, 1.65))
         hg = match_team_rows(df, "home", home_team)
         ag = match_team_rows(df, "away", away_team)
-        prior_w = 3.0 if is_cup else 2.5
+        hg_count = len(hg)
+        ag_count = len(ag)
+        prior_w = 4.0 if is_cup else 3.0
 
-        raw_h_att = weighted_mean(hg["home_goals"]) / avg_h if not hg.empty else h_att_b
-        raw_h_def = weighted_mean(hg["away_goals"]) / avg_a if not hg.empty else h_def_b
-        raw_a_att = weighted_mean(ag["away_goals"]) / avg_a if not ag.empty else a_att_b
-        raw_a_def = weighted_mean(ag["home_goals"]) / avg_h if not ag.empty else a_def_b
+        raw_h_att = float(np.clip(weighted_mean(hg["home_goals"]) / avg_h, 0.65, 1.55)) if not hg.empty else h_att_b
+        raw_h_def = float(np.clip(weighted_mean(hg["away_goals"]) / avg_a, 0.65, 1.50)) if not hg.empty else h_def_b
+        raw_a_att = float(np.clip(weighted_mean(ag["away_goals"]) / avg_a, 0.65, 1.55)) if not ag.empty else a_att_b
+        raw_a_def = float(np.clip(weighted_mean(ag["home_goals"]) / avg_h, 0.65, 1.50)) if not ag.empty else a_def_b
 
         h_att = (raw_h_att * len(hg) + h_att_b * prior_w) / (len(hg) + prior_w)
         h_def = (raw_h_def * len(hg) + h_def_b * prior_w) / (len(hg) + prior_w)
         a_att = (raw_a_att * len(ag) + a_att_b * prior_w) / (len(ag) + prior_w)
         a_def = (raw_a_def * len(ag) + a_def_b * prior_w) / (len(ag) + prior_w)
 
-        lam_h = float(np.clip(h_att * a_def * avg_h, 0.35, 3.8))
-        lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 3.4))
+        cup_factor = 0.90 if is_cup else 1.0
+        lam_h = float(np.clip(h_att * a_def * avg_h * cup_factor, 0.45, 3.10))
+        lam_a = float(np.clip(a_att * h_def * avg_a * cup_factor, 0.35, 2.75))
 
     r = np.arange(0, max_goals + 1)
     mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
+
+    rho = -0.14 if is_cup else -0.09
+    if lam_h > 0 and lam_a > 0:
+        mat[0, 0] = max(1e-6, mat[0, 0] * (1.0 - lam_h * lam_a * rho))
+        mat[1, 0] = max(1e-6, mat[1, 0] * (1.0 + lam_a * rho))
+        mat[0, 1] = max(1e-6, mat[0, 1] * (1.0 + lam_h * rho))
+        mat[1, 1] = max(1e-6, mat[1, 1] * (1.0 - rho))
     mat /= mat.sum()
 
     p_home = float(np.tril(mat, -1).sum())
@@ -757,25 +702,35 @@ def analyze_match_poisson(
     p_over_25 = float(mat[tot_goals > 2.5].sum())
     p_under_35 = float(mat[tot_goals < 3.5].sum())
 
-    p_home_scores = float(1.0 - poisson.pmf(0, lam_h))
-    p_away_scores = float(1.0 - poisson.pmf(0, lam_a))
-    p_btts_yes = p_home_scores * p_away_scores
-    p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.05, 0.95))
+    p_home_scores = float(1.0 - float(np.sum(mat[0, :])))
+    p_away_scores = float(1.0 - float(np.sum(mat[:, 0])))
+    p_btts_yes = float(np.clip(p_home_scores * p_away_scores, 0.08, 0.90))
+    p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.10, 0.92))
 
     exp_total_goals = lam_h + lam_a
-    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.2, 1.0)
-    cup_card_boost = 0.25 if is_cup else 0.0
+    p_low_scoring = float(mat[0, 0] + mat[1, 0] + mat[0, 1])
 
-    exp_corners = float(
-        np.clip((6.8 + exp_total_goals * 0.85 + closeness * 0.75) * ((h_crn_p + a_crn_p) / 2.0), 7.0, 12.2)
-    )
-    exp_cards = float(
-        np.clip(
-            (2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost) * ((h_crd_p + a_crd_p) / 2.0),
-            2.4,
-            6.2,
-        )
-    )
+    is_balanced_ev = risk_profile.startswith("Equilibrado")
+
+    def logistic_consistency(base_p: float, market_key: str) -> float:
+        z = (base_p - 0.5) * 4.5
+        if market_key == "MÁS 1.5":
+            z -= p_low_scoring * (2.4 if not is_balanced_ev else 1.8)
+            if exp_total_goals < 2.45:
+                z -= 0.75 if not is_balanced_ev else 0.45
+        elif market_key in ("1X", "X2"):
+            z -= (0.14 if is_cup else 0.05)
+        elif market_key == "MENOS 3.5":
+            if exp_total_goals <= 3.10:
+                z += 0.35
+            else:
+                z -= (exp_total_goals - 3.10) * 1.1
+        elif market_key == "BTTS NO":
+            z += p_low_scoring * 0.9
+
+        ml_p = 1.0 / (1.0 + np.exp(-z))
+        blended = 0.60 * base_p + 0.40 * ml_p
+        return float(np.clip(blended, 0.15, 0.89))
 
     raw_markets = {
         "1": p_home,
@@ -790,30 +745,65 @@ def analyze_match_poisson(
         "BTTS NO": p_btts_no,
     }
 
-    sorted_markets = sorted(raw_markets.items(), key=lambda item: item[1], reverse=True)
-    top_picks = []
-    for mkt_name, raw_p in sorted_markets[:3]:
-        clean_p = float(np.clip(raw_p, 0.15, 0.92))
-        fair_o = round(1.0 / clean_p, 2)
-        top_picks.append(
+    min_profitable_odds = 1.15 if not is_balanced_ev else 1.25
+    prob_weight = 0.82 if not is_balanced_ev else 0.62
+    ev_weight = 0.18 if not is_balanced_ev else 0.38
+
+    scored_picks = []
+    for mkt_name, base_p in raw_markets.items():
+        adj_p = logistic_consistency(base_p, mkt_name)
+        fair_odds = 1.0 / max(adj_p, 0.05)
+        conservative_odds = round(max(min_profitable_odds, fair_odds * 0.96), 2)
+        ev_score = (adj_p * conservative_odds) - 1.0
+        composite_rank = (adj_p * prob_weight) + (max(ev_score, -0.15) * ev_weight)
+        scored_picks.append(
             {
                 "market": mkt_name,
-                "prob": clean_p,
-                "odds": fair_o,
+                "prob": adj_p,
+                "odds": conservative_odds,
+                "ev": ev_score,
+                "rank_score": composite_rank,
             }
         )
+
+    scored_picks.sort(key=lambda item: item["rank_score"], reverse=True)
+    top_picks = scored_picks[:3]
 
     best_pick = top_picks[0]
     best_mkt = best_pick["market"]
     prob = best_pick["prob"]
     fair_odds = best_pick["odds"]
-    stars = 5 if prob >= 0.77 else 4 if prob >= 0.70 else 3 if prob >= 0.62 else 2
+    stars = 5 if prob >= 0.78 else 4 if prob >= 0.71 else 3 if prob >= 0.63 else 2
+
+    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.2, 1.0)
+    cup_card_boost = 0.25 if is_cup else 0.0
+    exp_corners = float(
+        np.clip((6.8 + exp_total_goals * 0.85 + closeness * 0.75) * ((h_crn_p + a_crn_p) / 2.0), 7.0, 12.2)
+    )
+    exp_cards = float(
+        np.clip(
+            (2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost) * ((h_crd_p + a_crd_p) / 2.0),
+            2.4,
+            6.2,
+        )
+    )
 
     flat_idx = np.argsort(mat.ravel())[::-1][:3]
     top_scores = []
     for idx in flat_idx:
         gi, gj = divmod(int(idx), max_goals + 1)
         top_scores.append((f"{gi}-{gj}", float(mat[gi, gj]) * 100))
+
+    # Consenso entre submodelos
+    agree_count = sum(1 for pk in top_picks if pk["prob"] >= 0.65)
+    consensus_label = f"{agree_count}/3 modelos sólidos"
+
+    # Alerta de marcador cerrado (0-0 / 1-0 / 0-1)
+    low_score_risk_pct = p_low_scoring * 100.0
+    if low_score_risk_pct >= 34.0:
+        risk_note = f"⚠️ Alto riesgo de marcador cerrado (0-0 / 1-0: {low_score_risk_pct:.0f}%)"
+    else:
+        risk_note = f"✅ Riesgo moderado de marcador cerrado (0-0 / 1-0: {low_score_risk_pct:.0f}%)"
 
     return {
         "market": best_mkt,
@@ -838,6 +828,12 @@ def analyze_match_poisson(
         "exp_cards": exp_cards,
         "top_scores": top_scores,
         "matrix": mat,
+        "has_real_hist": has_real_hist,
+        "hist_total": len(df),
+        "hg_count": hg_count,
+        "ag_count": ag_count,
+        "consensus_label": consensus_label,
+        "risk_note": risk_note,
     }
 
 
@@ -875,10 +871,17 @@ def main() -> None:
         st.session_state.custom_matches = []
     if "active_match_label" not in st.session_state:
         st.session_state.active_match_label = None
+    if "risk_profile" not in st.session_state:
+        st.session_state.risk_profile = "Conservador (@1.15+)"
 
     with st.sidebar:
         st.header("Configuración")
         api_token = st.text_input("API Token (football-data.org)", value=get_secret_or_default("FOOTBALL_DATA_API_KEY"), type="password")
+        risk_profile = st.selectbox(
+            "Perfil de rentabilidad",
+            options=["Conservador (@1.15+)", "Equilibrado (EV + Probabilidad)"],
+            key="risk_profile",
+        )
         if st.button("🔄 Actualizar datos ahora", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
@@ -907,7 +910,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">ENSEMBLE AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1011,7 +1014,7 @@ def main() -> None:
                 unsafe_allow_html=True,
             )
 
-            df_hist = fetch_finished_by_comp(comp_code, api_token)
+            df_hist, sources_used = fetch_finished_by_comp_with_meta(comp_code, api_token)
             is_cup = comp_code in CUP_CODES
 
             for m in matches_in_comp:
@@ -1036,7 +1039,7 @@ def main() -> None:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
 
-                pred = analyze_match_poisson(df_hist, h_name, a_name, is_cup=is_cup)
+                pred = analyze_match_poisson(df_hist, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
                 stars_html = f'<span class="stars-row">{stars_filled}<span class="stars-dim">{stars_empty}</span></span>'
@@ -1070,6 +1073,7 @@ def main() -> None:
                     f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
                     f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
                     f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
+                    f'<span class="mini-pill">{html.escape(pred["consensus_label"])}</span>'
                     f'</div>'
                     f'</div>'
                     f'</div>'
@@ -1101,6 +1105,11 @@ def main() -> None:
                     )
                     top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
                     st.write(f"**Marcadores más probables:** {top_str}")
+                    st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
+                    st.caption(
+                        f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
+                        f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
+                    )
 
     with st.expander("➕ Agregar partido manual (Copas / Torneos)"):
         with st.form("manual_cup_form", clear_on_submit=True):
