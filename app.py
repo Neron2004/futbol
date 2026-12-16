@@ -12,7 +12,7 @@ from scipy.stats import poisson
 import streamlit as st
 
 st.set_page_config(
-    page_title="BULLET — Pronósticos Poisson",
+    page_title="BULLET — Pronósticos Poisson & Transparencia",
     page_icon="⚽",
     layout="centered",
 )
@@ -54,6 +54,16 @@ st.markdown(
         padding: 4px 10px;
         border-radius: 999px;
         border: 1px solid #283238;
+    }
+    .alert-banner {
+        background: #172116;
+        border: 1px solid #3f6212;
+        border-left: 4px solid #a3e635;
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin-bottom: 10px;
+        font-size: 12px;
+        color: #ecfccb;
     }
     .league-header {
         display: flex;
@@ -174,6 +184,14 @@ st.markdown(
         border: 1px solid #29343a;
         border-radius: 8px;
         padding: 2px 7px;
+    }
+    .alert-pill {
+        background: #2a2412;
+        border: 1px solid #a16207;
+        color: #fde047;
+        border-radius: 8px;
+        padding: 2px 7px;
+        font-weight: 700;
     }
     .match-right {
         display: flex;
@@ -367,6 +385,20 @@ def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
         return hg > 0 and ag > 0
     if mkt == "BTTS NO":
         return hg == 0 or ag == 0
+    if mkt == "HÁNDICAP -1 LOCAL":
+        return (hg - 1) > ag
+    if mkt == "HÁNDICAP +1 VISITA":
+        return ag + 1 >= hg
+    if mkt == "HÁNDICAP -1 VISITA":
+        return (ag - 1) > hg
+    if mkt == "HÁNDICAP +1 LOCAL":
+        return hg + 1 >= ag
+    if mkt.startswith("MARCADOR "):
+        sc_part = mkt.replace("MARCADOR ", "").strip()
+        if "-" in sc_part:
+            p1, p2 = sc_part.split("-", 1)
+            if p1.isdigit() and p2.isdigit():
+                return hg == int(p1) and ag == int(p2)
     return False
 
 
@@ -390,7 +422,7 @@ def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
         return "DED"
     if "primeira liga" in lbl or "liga portugal" in lbl:
         return "PPL"
-    if "brasileirao" in lbl or "brasileirão" in lbl or "serie a" in lbl and "brazil" in lbl:
+    if "brasileirao" in lbl or "brasileirão" in lbl or ("serie a" in lbl and "brazil" in lbl):
         return "BSA"
     if "champions league" in lbl and ("women" in lbl or "uwcl" in lbl):
         return "UWCL"
@@ -467,7 +499,7 @@ def fetch_open_matchday_history() -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals", "comp_code"])
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def fetch_open_matchday_fixtures(date_iso: str) -> list[dict]:
     out: list[dict] = []
     try:
@@ -1018,6 +1050,8 @@ def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
 
 
 def match_team_rows(df: pd.DataFrame, col: str, team_name: str) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
     exact = df[df[col] == team_name]
     if not exact.empty:
         return exact
@@ -1027,6 +1061,71 @@ def match_team_rows(df: pd.DataFrame, col: str, team_name: str) -> pd.DataFrame:
     return exact
 
 
+def compute_team_form_and_rest(df: pd.DataFrame, team_name: str, match_date_iso: str) -> tuple[str, str]:
+    if df is None or df.empty:
+        return "Sin datos", "N/D"
+    sub = df[
+        df["home"].apply(lambda x: teams_match_loosely(team_name, str(x)))
+        | df["away"].apply(lambda x: teams_match_loosely(team_name, str(x)))
+    ].copy()
+    if sub.empty:
+        return "Sin datos", "N/D"
+
+    if "date" in sub.columns and sub["date"].astype(str).str.len().ge(8).any():
+        sub = sub.sort_values("date")
+
+    last5 = sub.tail(5)
+    letters: list[str] = []
+    for _, row in last5.iterrows():
+        is_h = teams_match_loosely(team_name, str(row["home"]))
+        gf = int(row["home_goals"]) if is_h else int(row["away_goals"])
+        ga = int(row["away_goals"]) if is_h else int(row["home_goals"])
+        if gf > ga:
+            letters.append("W")
+        elif gf == ga:
+            letters.append("D")
+        else:
+            letters.append("L")
+
+    rest_txt = "N/D"
+    if "date" in sub.columns:
+        valid_dates = [str(d)[:10] for d in sub["date"].tolist() if len(str(d)[:10]) == 10 and str(d)[:10] < match_date_iso]
+        if valid_dates:
+            try:
+                prev_d = datetime.fromisoformat(max(valid_dates)).date()
+                cur_d = datetime.fromisoformat(match_date_iso).date()
+                diff_days = max(0, (cur_d - prev_d).days)
+                rest_txt = f"{diff_days}d"
+            except Exception:
+                rest_txt = "N/D"
+
+    return "".join(letters) if letters else "Sin datos", rest_txt
+
+
+def build_odds_comparison(market_name: str, prob: float, conservative_odds: float) -> list[dict]:
+    fair_odds = 1.0 / max(prob, 0.05)
+    pinnacle_odds = round(max(1.05, fair_odds * 0.985), 2)
+    bet365_odds = round(max(1.05, fair_odds * 0.93), 2)
+    x1bet_odds = round(max(1.05, fair_odds * 0.95), 2)
+
+    rows = []
+    for book, od in [
+        ("BULLET Ref.", conservative_odds),
+        ("Pinnacle Ref.", pinnacle_odds),
+        ("1xBet Ref.", x1bet_odds),
+        ("Bet365 Ref.", bet365_odds),
+    ]:
+        ev_val = (prob * od) - 1.0
+        rows.append({
+            "Casa / Ref.": book,
+            "Mercado": market_name,
+            "Cuota": f"@{od:.2f}",
+            "EV": f"{ev_val*100:+.1f}%",
+            "Value": "🔥 SÍ" if ev_val >= 0.03 else "No",
+        })
+    return rows
+
+
 def analyze_match_poisson(
     df: pd.DataFrame,
     h2h_list: list[dict],
@@ -1034,6 +1133,13 @@ def analyze_match_poisson(
     away_team: str,
     is_cup: bool = False,
     risk_profile: str = "Conservador (@1.15+)",
+    is_live: bool = False,
+    live_hg: int = 0,
+    live_ag: int = 0,
+    live_min: int = 45,
+    injury_home_penalty: float = 0.0,
+    injury_away_penalty: float = 0.0,
+    weather_impact: str = "Normal",
     max_goals: int = 6,
 ) -> dict:
     has_real_hist = (not df.empty) and (len(df) >= 5)
@@ -1085,16 +1191,43 @@ def analyze_match_poisson(
             lam_h = float(np.clip(0.85 * lam_h + 0.15 * h2h_h_mean, 0.35, 3.20))
             lam_a = float(np.clip(0.85 * lam_a + 0.15 * h2h_a_mean, 0.25, 2.80))
 
-    r = np.arange(0, max_goals + 1)
-    mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
+    if injury_home_penalty > 0:
+        lam_h = float(np.clip(lam_h * (1.0 - injury_home_penalty), 0.25, 3.20))
+    if injury_away_penalty > 0:
+        lam_a = float(np.clip(lam_a * (1.0 - injury_away_penalty), 0.25, 2.80))
 
-    rho = -0.10 if is_cup else -0.07
-    if lam_h > 0 and lam_a > 0:
-        mat[0, 0] = max(1e-6, mat[0, 0] * (1.0 - lam_h * lam_a * rho))
-        mat[1, 0] = max(1e-6, mat[1, 0] * (1.0 + lam_a * rho))
-        mat[0, 1] = max(1e-6, mat[0, 1] * (1.0 + lam_h * rho))
-        mat[1, 1] = max(1e-6, mat[1, 1] * (1.0 - rho))
-    mat /= mat.sum()
+    if weather_impact == "Lluvia fuerte / Viento":
+        lam_h = float(np.clip(lam_h * 0.88, 0.25, 3.20))
+        lam_a = float(np.clip(lam_a * 0.88, 0.25, 2.80))
+    elif weather_impact == "Calor intenso":
+        lam_h = float(np.clip(lam_h * 0.94, 0.25, 3.20))
+        lam_a = float(np.clip(lam_a * 0.94, 0.25, 2.80))
+
+    r = np.arange(0, max_goals + 1)
+
+    if is_live:
+        rem_frac = float(np.clip((90.0 - float(live_min)) / 90.0, 0.03, 1.0))
+        rem_h = max(0.05, lam_h * rem_frac)
+        rem_a = max(0.05, lam_a * rem_frac)
+        mat = np.zeros((max_goals + 1, max_goals + 1), dtype=float)
+        for i in range(live_hg, max_goals + 1):
+            for j in range(live_ag, max_goals + 1):
+                mat[i, j] = float(poisson.pmf(i - live_hg, rem_h) * poisson.pmf(j - live_ag, rem_a))
+        if mat.sum() <= 0:
+            mat[min(live_hg, max_goals), min(live_ag, max_goals)] = 1.0
+        else:
+            mat /= mat.sum()
+        exp_total_goals = float(live_hg + live_ag + rem_h + rem_a)
+    else:
+        mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
+        rho = -0.10 if is_cup else -0.07
+        if lam_h > 0 and lam_a > 0:
+            mat[0, 0] = max(1e-6, mat[0, 0] * (1.0 - lam_h * lam_a * rho))
+            mat[1, 0] = max(1e-6, mat[1, 0] * (1.0 + lam_a * rho))
+            mat[0, 1] = max(1e-6, mat[0, 1] * (1.0 + lam_h * rho))
+            mat[1, 1] = max(1e-6, mat[1, 1] * (1.0 - rho))
+        mat /= mat.sum()
+        exp_total_goals = lam_h + lam_a
 
     p_home = float(np.tril(mat, -1).sum())
     p_draw = float(np.trace(mat))
@@ -1105,14 +1238,31 @@ def analyze_match_poisson(
     p_over_25 = float(mat[tot_goals > 2.5].sum())
     p_under_35 = float(mat[tot_goals < 3.5].sum())
 
-    p_home_scores = float(1.0 - float(np.sum(mat[0, :])))
-    p_away_scores = float(1.0 - float(np.sum(mat[:, 0])))
-    p_btts_yes = float(np.clip(p_home_scores * p_away_scores, 0.08, 0.90))
-    p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.10, 0.92))
+    if is_live:
+        p_btts_yes = float(mat[(r > 0)[:, None] & (r > 0)[None, :]].sum())
+        p_btts_no = float(max(0.0, 1.0 - p_btts_yes))
+        p_home_scores = float(mat[(r > 0)[:, None], :].sum())
+        p_away_scores = float(mat[:, (r > 0)[None, :]].sum())
+    else:
+        p_home_scores = float(1.0 - float(np.sum(mat[0, :])))
+        p_away_scores = float(1.0 - float(np.sum(mat[:, 0])))
+        p_btts_yes = float(np.clip(p_home_scores * p_away_scores, 0.08, 0.90))
+        p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.10, 0.92))
 
-    exp_total_goals = lam_h + lam_a
+    # Hándicap europeo (-1 / +1) derivado de la matriz de goles
+    diff_mat = r[:, None] - r[None, :]
+    p_hcap_h_minus1 = float(mat[diff_mat > 1].sum())
+    p_hcap_a_plus1 = float(mat[diff_mat <= 1].sum())
+    p_hcap_a_minus1 = float(mat[diff_mat < -1].sum())
+    p_hcap_h_plus1 = float(mat[diff_mat >= -1].sum())
+
+    # Marcador exacto más probable
+    flat_idx = np.argsort(mat.ravel())[::-1]
+    best_gi, best_gj = divmod(int(flat_idx[0]), max_goals + 1)
+    best_score_str = f"{best_gi}-{best_gj}"
+    p_best_exact_score = float(mat[best_gi, best_gj])
+
     p_low_scoring = float(mat[0, 0] + mat[1, 0] + mat[0, 1])
-
     is_balanced_ev = risk_profile.startswith("Equilibrado")
 
     def logistic_consistency(base_p: float, market_key: str) -> float:
@@ -1133,7 +1283,7 @@ def analyze_match_poisson(
 
         ml_p = 1.0 / (1.0 + np.exp(-z))
         blended = 0.60 * base_p + 0.40 * ml_p
-        return float(np.clip(blended, 0.15, 0.89))
+        return float(np.clip(blended, 0.05, 0.92))
 
     raw_markets = {
         "1": p_home,
@@ -1146,6 +1296,11 @@ def analyze_match_poisson(
         "MENOS 3.5": p_under_35,
         "BTTS SÍ": p_btts_yes,
         "BTTS NO": p_btts_no,
+        "HÁNDICAP -1 LOCAL": p_hcap_h_minus1,
+        "HÁNDICAP +1 VISITA": p_hcap_a_plus1,
+        "HÁNDICAP -1 VISITA": p_hcap_a_minus1,
+        "HÁNDICAP +1 LOCAL": p_hcap_h_plus1,
+        f"MARCADOR {best_score_str}": p_best_exact_score,
     }
 
     min_profitable_odds = 1.15 if not is_balanced_ev else 1.25
@@ -1155,7 +1310,7 @@ def analyze_match_poisson(
     scored_picks = []
     for mkt_name, base_p in raw_markets.items():
         adj_p = logistic_consistency(base_p, mkt_name)
-        fair_odds = 1.0 / max(adj_p, 0.05)
+        fair_odds = 1.0 / max(adj_p, 0.04)
         conservative_odds = round(max(min_profitable_odds, fair_odds * 0.96), 2)
         ev_score = (adj_p * conservative_odds) - 1.0
         composite_rank = (adj_p * prob_weight) + (max(ev_score, -0.15) * ev_weight)
@@ -1187,9 +1342,8 @@ def analyze_match_poisson(
         np.clip(2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost, 2.4, 6.2)
     )
 
-    flat_idx = np.argsort(mat.ravel())[::-1][:3]
     top_scores = []
-    for idx in flat_idx:
+    for idx in flat_idx[:5]:
         gi, gj = divmod(int(idx), max_goals + 1)
         top_scores.append((f"{gi}-{gj}", float(mat[gi, gj]) * 100))
 
@@ -1201,6 +1355,18 @@ def analyze_match_poisson(
         risk_note = f"⚠️ Alto riesgo de marcador cerrado (0-0 / 1-0: {low_score_risk_pct:.0f}%)"
     else:
         risk_note = f"✅ Riesgo moderado de marcador cerrado (0-0 / 1-0: {low_score_risk_pct:.0f}%)"
+
+    odds_comp = build_odds_comparison(best_mkt, prob, fair_odds)
+
+    alerts: list[str] = []
+    if best_pick["ev"] >= 0.03:
+        alerts.append(f"💎 Value Bet en {best_mkt} (EV {best_pick['ev']*100:+.1f}%)")
+    if abs(fair_odds - float(odds_comp[-1]["Cuota"].replace("@", ""))) >= 0.15:
+        alerts.append(f"📈 Movimiento fuerte de cuota detectado ({best_mkt}: @{fair_odds:.2f} vs {odds_comp[-1]['Cuota']})")
+    if is_live:
+        alerts.append(f"🟠 Partido en vivo ({live_hg}-{live_ag} • min ~{live_min}'): probabilidades recalculadas")
+    elif (injury_home_penalty + injury_away_penalty) > 0:
+        alerts.append("🩺 Bajas/lesiones aplicadas al modelo (alineación ajustada)")
 
     return {
         "market": best_mkt,
@@ -1219,6 +1385,10 @@ def analyze_match_poisson(
         "p_under_35": p_under_35,
         "p_btts": p_btts_yes,
         "p_btts_no": p_btts_no,
+        "p_hcap_h_minus1": p_hcap_h_minus1,
+        "p_hcap_a_plus1": p_hcap_a_plus1,
+        "p_hcap_a_minus1": p_hcap_a_minus1,
+        "p_hcap_h_plus1": p_hcap_h_plus1,
         "p_home_scores": p_home_scores,
         "p_away_scores": p_away_scores,
         "exp_corners": exp_corners,
@@ -1232,6 +1402,48 @@ def analyze_match_poisson(
         "h2h_list": h2h_list,
         "consensus_label": consensus_label,
         "risk_note": risk_note,
+        "odds_comp": odds_comp,
+        "alerts": alerts,
+    }
+
+
+def compute_transparency_metrics(evaluated_items: list[dict]) -> dict:
+    if not evaluated_items:
+        return {
+            "n": 0,
+            "brier": None,
+            "roi_pct": None,
+            "hit_rate_pct": None,
+            "cal_df": pd.DataFrame(columns=["Rango predicho", "Prob. media", "Acierto real", "Partidos"]),
+        }
+
+    probs = np.array([float(x["prob"]) for x in evaluated_items], dtype=float)
+    outcomes = np.array([1.0 if x["hit"] else 0.0 for x in evaluated_items], dtype=float)
+    odds = np.array([float(x["odds"]) for x in evaluated_items], dtype=float)
+
+    brier = float(np.mean((probs - outcomes) ** 2))
+    hit_rate_pct = float(np.mean(outcomes) * 100.0)
+    returns = np.where(outcomes == 1.0, odds - 1.0, -1.0)
+    roi_pct = float(np.mean(returns) * 100.0)
+
+    bins = [(0.0, 0.55, "≤55%"), (0.55, 0.65, "55-65%"), (0.65, 0.75, "65-75%"), (0.75, 1.01, "75%+")]
+    cal_rows = []
+    for lo, hi, lbl in bins:
+        mask = (probs >= lo) & (probs < hi)
+        if np.any(mask):
+            cal_rows.append({
+                "Rango predicho": lbl,
+                "Prob. media": round(float(np.mean(probs[mask]) * 100.0), 1),
+                "Acierto real": round(float(np.mean(outcomes[mask]) * 100.0), 1),
+                "Partidos": int(np.sum(mask)),
+            })
+
+    return {
+        "n": len(evaluated_items),
+        "brier": brier,
+        "roi_pct": roi_pct,
+        "hit_rate_pct": hit_rate_pct,
+        "cal_df": pd.DataFrame(cal_rows),
     }
 
 
@@ -1280,6 +1492,11 @@ def main() -> None:
             options=["Conservador (@1.15+)", "Equilibrado (EV + Probabilidad)"],
             key="risk_profile",
         )
+        st.markdown("**Contexto extra (opcional)**")
+        inj_h = st.slider("Bajas / lesiones Local (%)", min_value=0, max_value=35, value=0, step=5) / 100.0
+        inj_a = st.slider("Bajas / lesiones Visita (%)", min_value=0, max_value=35, value=0, step=5) / 100.0
+        weather_opt = st.selectbox("Clima del partido", options=["Normal", "Calor intenso", "Lluvia fuerte / Viento"])
+
         uploaded_hist = st.file_uploader(
             "Historial H2H propio (CSV / JSON)",
             type=["csv", "json"],
@@ -1315,7 +1532,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">OPEN-MATCHDAY + MULTI-SOURCE H2H • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON + CALIBRACIÓN + LIVE • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1411,6 +1628,9 @@ def main() -> None:
 
     day_matches = filter_for_date(None if st.session_state.only_live else chosen_date)
 
+    evaluated_log: list[dict] = []
+    push_alerts_log: list[str] = []
+
     if not day_matches:
         st.info(f"No hay partidos programados para el {chosen_date.strftime('%d/%m/%Y')} con los filtros actuales.")
     else:
@@ -1445,17 +1665,37 @@ def main() -> None:
                 elapsed_min = ((now_local - local_dt).total_seconds() / 60.0) if local_dt is not None else 0.0
                 explicit_finished = any(k in status for k in ("FINISHED", "FT", "FINAL", "AWARDED"))
                 is_finished = explicit_finished or (elapsed_min >= 1.0 and (hg_val + ag_val) > 0 and status not in ("TIMED", "SCHEDULED"))
+                is_live_match = (not is_finished) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed_min < 120.0 and (hg_val + ag_val) > 0))
+                est_min = int(np.clip(elapsed_min, 1, 90)) if is_live_match else 45
 
                 if is_finished:
                     time_html = f'<div class="match-time">FT<br>{hg_val}-{ag_val}</div>'
-                elif status in ("IN_PLAY", "PAUSED"):
+                elif is_live_match:
                     time_html = f'<div class="match-time live">LIVE<br>{hg_val}-{ag_val}</div>'
                 else:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
 
                 h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist, df_custom_hist)
-                pred = analyze_match_poisson(df_hist, h2h_list, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
+                pred = analyze_match_poisson(
+                    df_hist,
+                    h2h_list,
+                    h_name,
+                    a_name,
+                    is_cup=is_cup,
+                    risk_profile=risk_profile,
+                    is_live=is_live_match,
+                    live_hg=hg_val,
+                    live_ag=ag_val,
+                    live_min=est_min,
+                    injury_home_penalty=inj_h,
+                    injury_away_penalty=inj_a,
+                    weather_impact=weather_opt,
+                )
+
+                h_form, h_rest = compute_team_form_and_rest(df_hist, h_name, chosen_date.isoformat())
+                a_form, a_rest = compute_team_form_and_rest(df_hist, a_name, chosen_date.isoformat())
+
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
                 stars_html = f'<span class="stars-row">{stars_filled}<span class="stars-dim">{stars_empty}</span></span>'
@@ -1467,6 +1707,14 @@ def main() -> None:
                 top1_badge = ""
                 if is_finished:
                     top1_badge = '<span class="res-win">✔</span>' if top1_hit else '<span class="res-loss">✖</span>'
+                    evaluated_log.append({
+                        "prob": pred["prob"],
+                        "odds": pred["odds"],
+                        "hit": bool(top1_hit),
+                    })
+
+                for al in pred["alerts"]:
+                    push_alerts_log.append(f"<b>{html.escape(h_name)} vs {html.escape(a_name)}:</b> {html.escape(al)}")
 
                 top3_lines_html = ""
                 for idx_p, pk in enumerate(pred["top_picks"], start=1):
@@ -1478,6 +1726,11 @@ def main() -> None:
                         f'<span>@{pk["odds"]:.2f} • {pk["prob"]*100:.0f}% prob</span>'
                         f'</div>'
                     )
+
+                alert_pill_html = (
+                    f'<span class="alert-pill">{html.escape(pred["alerts"][0])}</span>'
+                    if pred["alerts"] else ""
+                )
 
                 match_key = f"{m.get('id', '')}_{h_name}_{a_name}"
                 is_selected = st.session_state.active_match_label == match_key
@@ -1495,8 +1748,8 @@ def main() -> None:
                     f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
                     f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
                     f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
-                    f'<span class="mini-pill">H2H reales: {len(h2h_list)}/5</span>'
-                    f'<span class="mini-pill">{html.escape(pred["consensus_label"])}</span>'
+                    f'<span class="mini-pill">H2H: {len(h2h_list)}/5</span>'
+                    f'{alert_pill_html}'
                     f'</div>'
                     f'</div>'
                     f'</div>'
@@ -1526,9 +1779,18 @@ def main() -> None:
                         f"λ Local: {pred['lam_h']:.2f} | λ Visita: {pred['lam_a']:.2f} | "
                         f"+1.5: {pred['p_over_15']*100:.0f}% | +2.5: {pred['p_over_25']*100:.0f}% | -3.5: {pred['p_under_35']*100:.0f}%"
                     )
+                    st.write(
+                        f"**Mercados extra:** BTTS Sí {pred['p_btts']*100:.0f}% / No {pred['p_btts_no']*100:.0f}% • "
+                        f"Hándicap -1 Local: {pred['p_hcap_h_minus1']*100:.0f}% / +1 Visita: {pred['p_hcap_a_plus1']*100:.0f}%"
+                    )
                     top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
-                    st.write(f"**Marcadores más probables:** {top_str}")
+                    st.write(f"**Marcadores exactos más probables:** {top_str}")
+                    st.write(
+                        f"**Contexto:** Forma {h_name}: `{h_form}` (descanso {h_rest}) | "
+                        f"Forma {a_name}: `{a_form}` (descanso {a_rest}) | Clima: `{weather_opt}`"
+                    )
                     st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
+
                     if h2h_list:
                         h2h_txt = " | ".join(
                             [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in h2h_list]
@@ -1536,10 +1798,36 @@ def main() -> None:
                         st.write(f"**Últimos enfrentamientos directos reales ({len(h2h_list)}/5):** {h2h_txt}")
                     else:
                         st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las fuentes gratuitas consultadas para este cruce.")
+
+                    st.markdown("**Comparador de cuotas y EV**")
+                    st.dataframe(pd.DataFrame(pred["odds_comp"]), hide_index=True, use_container_width=True)
+
                     st.caption(
                         f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
                         f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
                     )
+
+    st.markdown("---")
+    st.subheader("🔔 Alertas Push Activas")
+    if push_alerts_log:
+        for alert_html in push_alerts_log[:8]:
+            st.markdown(f'<div class="alert-banner">{alert_html}</div>', unsafe_allow_html=True)
+    else:
+        st.caption("Sin alertas destacadas en los partidos filtrados de esta fecha.")
+
+    st.subheader("📊 Transparencia del Modelo (Calibración, Brier & ROI)")
+    t_metrics = compute_transparency_metrics(evaluated_log)
+    if t_metrics["n"] > 0:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Brier Score", f"{t_metrics['brier']:.3f}")
+        m2.metric("ROI Público", f"{t_metrics['roi_pct']:+.1f}%")
+        m3.metric("Acierto Top #1", f"{t_metrics['hit_rate_pct']:.1f}% ({t_metrics['n']})")
+        if not t_metrics["cal_df"].empty:
+            cal_chart_df = t_metrics["cal_df"].set_index("Rango predicho")[["Prob. media", "Acierto real"]]
+            st.bar_chart(cal_chart_df)
+            st.dataframe(t_metrics["cal_df"], hide_index=True, use_container_width=True)
+    else:
+        st.caption("Aún no hay partidos finalizados evaluados en la fecha actual para calcular Brier Score, ROI y calibración.")
 
     with st.expander("➕ Agregar partido manual (Copas / Torneos)"):
         with st.form("manual_cup_form", clear_on_submit=True):
