@@ -411,26 +411,27 @@ def parse_uploaded_history(uploaded_file) -> pd.DataFrame:
 
 
 def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
-    fixtures_by_date: dict[str, list[tuple[str, str, str, str]]] = {
+    # Tupla: (comp_code, home, away, hm, status, hg, ag)
+    fixtures_by_date: dict[str, list[tuple[str, str, str, str, str, int, int]]] = {
         "2026-12-16": [
-            ("KNVB", "GVVV Veenendaal", "Feyenoord", "11:45"),
-            ("KNVB", "Hoek", "AZ Alkmaar", "13:00"),
-            ("KNVB", "PSV Eindhoven", "Vitesse", "14:00"),
-            ("UWCL", "Bayern München", "Barcelona", "14:00"),
-            ("UWCL", "Roma", "Real Madrid", "14:00"),
-            ("UWCL", "Inter", "Arsenal", "14:00"),
-            ("UWCL", "Paris Saint-Germain", "Juventus", "14:00"),
-            ("UWCL", "OL Lyonnes", "BK Häcken", "14:00"),
-            ("UWCL", "Manchester City", "Austria Wien", "14:00"),
-            ("UWCL", "OH Leuven", "Chelsea", "14:00"),
-            ("UWCL", "HB Køge Women", "Benfica", "14:00"),
-            ("UWCL", "Servette", "Paris FC", "14:00"),
+            ("KNVB", "GVVV Veenendaal", "Feyenoord", "11:45", "FINISHED", 0, 3),
+            ("KNVB", "Hoek", "AZ Alkmaar", "13:00", "TIMED", 0, 0),
+            ("KNVB", "PSV Eindhoven", "Vitesse", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Bayern München", "Barcelona", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Roma", "Real Madrid", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Inter", "Arsenal", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Paris Saint-Germain", "Juventus", "14:00", "TIMED", 0, 0),
+            ("UWCL", "OL Lyonnes", "BK Häcken", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Manchester City", "Austria Wien", "14:00", "TIMED", 0, 0),
+            ("UWCL", "OH Leuven", "Chelsea", "14:00", "TIMED", 0, 0),
+            ("UWCL", "HB Køge Women", "Benfica", "14:00", "TIMED", 0, 0),
+            ("UWCL", "Servette", "Paris FC", "14:00", "TIMED", 0, 0),
         ],
     }
     day_items = fixtures_by_date.get(date_iso, [])
     allowed = set(active_codes) if active_codes else None
     out: list[dict] = []
-    for idx, (code, h_n, a_n, hm) in enumerate(day_items):
+    for idx, (code, h_n, a_n, hm, st_val, hg_v, ag_v) in enumerate(day_items):
         if allowed is not None and code not in allowed:
             continue
         title, flag = ALL_COMPETITIONS.get(code, (code, ""))
@@ -438,12 +439,12 @@ def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = Non
             {
                 "id": f"cal_{idx}_{code}_{date_iso}",
                 "utcDate": local_hm_to_utc_iso(date_iso, hm),
-                "status": "TIMED",
+                "status": st_val,
                 "competition": {"code": code, "name": title},
                 "area": {"flag": flag},
                 "homeTeam": {"name": h_n, "shortName": h_n, "crest": ""},
                 "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
-                "score": {"fullTime": {"home": 0, "away": 0}},
+                "score": {"fullTime": {"home": hg_v, "away": ag_v}},
             }
         )
     return out
@@ -771,6 +772,59 @@ def teams_match_loosely(target_name: str, candidate_name: str) -> bool:
             if len(a) >= 4 and len(b) >= 4 and (a in b or b in a):
                 return True
     return False
+
+
+def enrich_matches_with_live_scores(base_matches: list[dict], score_sources: list[dict]) -> list[dict]:
+    """Sincroniza estado y marcador real desde fuentes externas hacia fixtures de copa o manuales."""
+    live_candidates = [
+        sm for sm in score_sources
+        if str(sm.get("status") or "").upper() in ("FINISHED", "IN_PLAY", "PAUSED", "FT", "FINAL")
+    ]
+    enriched: list[dict] = []
+    for m in base_matches:
+        m_copy = {
+            **m,
+            "homeTeam": dict(m.get("homeTeam", {})),
+            "awayTeam": dict(m.get("awayTeam", {})),
+            "score": {"fullTime": dict(m.get("score", {}).get("fullTime", {}))},
+        }
+        m_st = str(m_copy.get("status") or "").upper()
+        m_ft = m_copy["score"]["fullTime"]
+        m_hg = int(m_ft.get("home") if m_ft.get("home") is not None else 0)
+        m_ag = int(m_ft.get("away") if m_ft.get("away") is not None else 0)
+
+        if m_st == "FINISHED" and (m_hg + m_ag > 0):
+            enriched.append(m_copy)
+            continue
+
+        h_n = m_copy["homeTeam"].get("name") or m_copy["homeTeam"].get("shortName") or ""
+        a_n = m_copy["awayTeam"].get("name") or m_copy["awayTeam"].get("shortName") or ""
+        m_dt = parse_local_dt(m_copy.get("utcDate", ""))
+        m_day = m_dt.strftime("%Y-%m-%d") if m_dt else ""
+
+        for cand in live_candidates:
+            c_dt = parse_local_dt(cand.get("utcDate", ""))
+            c_day = c_dt.strftime("%Y-%m-%d") if c_dt else ""
+            if m_day and c_day and m_day != c_day:
+                continue
+            ch_n = cand.get("homeTeam", {}).get("name") or cand.get("homeTeam", {}).get("shortName") or ""
+            ca_n = cand.get("awayTeam", {}).get("name") or cand.get("awayTeam", {}).get("shortName") or ""
+            if teams_match_loosely(h_n, ch_n) and teams_match_loosely(a_n, ca_n):
+                c_ft = cand.get("score", {}).get("fullTime", {})
+                c_hg = int(c_ft.get("home") if c_ft.get("home") is not None else 0)
+                c_ag = int(c_ft.get("away") if c_ft.get("away") is not None else 0)
+                c_st = str(cand.get("status") or "").upper()
+                if c_st in ("FINISHED", "FT", "FINAL") or (c_hg + c_ag) > 0:
+                    m_copy["status"] = "FINISHED" if c_st in ("FINISHED", "FT", "FINAL") else c_st
+                    m_copy["score"]["fullTime"] = {"home": c_hg, "away": c_ag}
+                if not m_copy["homeTeam"].get("crest") and cand.get("homeTeam", {}).get("crest"):
+                    m_copy["homeTeam"]["crest"] = cand["homeTeam"]["crest"]
+                if not m_copy["awayTeam"].get("crest") and cand.get("awayTeam", {}).get("crest"):
+                    m_copy["awayTeam"]["crest"] = cand["awayTeam"]["crest"]
+                break
+
+        enriched.append(m_copy)
+    return enriched
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1188,7 +1242,13 @@ def main() -> None:
     tsdb_matches = fetch_thesportsdb_day_matches(chosen_date.isoformat())
     dated_cup_matches = build_dated_cup_fixtures(chosen_date.isoformat(), selected_leagues)
 
-    all_matches = fd_matches + extra_matches + tsdb_matches + dated_cup_matches + st.session_state.custom_matches
+    external_sources = fd_matches + extra_matches + tsdb_matches
+    synced_cup_and_custom = enrich_matches_with_live_scores(
+        dated_cup_matches + st.session_state.custom_matches,
+        external_sources,
+    )
+
+    all_matches = external_sources + synced_cup_and_custom
     live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED")]
 
     col_live, _ = st.columns([1.4, 3.6])
