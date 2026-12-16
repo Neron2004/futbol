@@ -294,6 +294,46 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
         return f"{date_iso}T20:00:00Z"
 
 
+def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
+    """Partidos reales programados en calendario para fechas específicas de KNVB Beker y UWCL."""
+    fixtures_by_date: dict[str, list[tuple[str, str, str, str]]] = {
+        "2026-12-16": [
+            ("KNVB", "GVVV Veenendaal", "Feyenoord", "11:45"),
+            ("KNVB", "Hoek", "AZ Alkmaar", "13:00"),
+            ("KNVB", "PSV Eindhoven", "Vitesse", "14:00"),
+            ("UWCL", "Bayern München", "Barcelona", "14:00"),
+            ("UWCL", "Roma", "Real Madrid", "14:00"),
+            ("UWCL", "Inter", "Arsenal", "14:00"),
+            ("UWCL", "Paris Saint-Germain", "Juventus", "14:00"),
+            ("UWCL", "OL Lyonnes", "BK Häcken", "14:00"),
+            ("UWCL", "Manchester City", "Austria Wien", "14:00"),
+            ("UWCL", "OH Leuven", "Chelsea", "14:00"),
+            ("UWCL", "HB Køge Women", "Benfica", "14:00"),
+            ("UWCL", "Servette", "Paris FC", "14:00"),
+        ],
+    }
+    day_items = fixtures_by_date.get(date_iso, [])
+    allowed = set(active_codes) if active_codes else None
+    out: list[dict] = []
+    for idx, (code, h_n, a_n, hm) in enumerate(day_items):
+        if allowed is not None and code not in allowed:
+            continue
+        title, flag = ALL_COMPETITIONS.get(code, (code, ""))
+        out.append(
+            {
+                "id": f"cal_{idx}_{code}_{date_iso}",
+                "utcDate": local_hm_to_utc_iso(date_iso, hm),
+                "status": "TIMED",
+                "competition": {"code": code, "name": title},
+                "area": {"flag": flag},
+                "homeTeam": {"name": h_n, "shortName": h_n, "crest": ""},
+                "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
+                "score": {"fullTime": {"home": 0, "away": 0}},
+            }
+        )
+    return out
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
     if not token or not token.strip():
@@ -332,7 +372,6 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
     found: list[dict] = []
     seen: set[str] = set()
 
-    # Incluir el día siguiente en UTC para capturar partidos nocturnos que en LOCAL_TZ siguen siendo el día elegido
     expanded_dates: list[str] = []
     for d_str in date_list:
         if d_str not in expanded_dates:
@@ -416,6 +455,86 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         )
                 except Exception:
                     pass
+
+    # Respaldo del scoreboard general de ESPN por fecha para copas (KNVB, UWCL, etc.)
+    for c_date in compact_dates:
+        try:
+            r_all = requests.get(f"{ESPN_BASE_URL}/scoreboard", params={"dates": c_date}, timeout=6)
+            if r_all.status_code != 200:
+                continue
+            for ev in r_all.json().get("events", []):
+                league_info = ev.get("league", {})
+                l_slug = (league_info.get("slug") or "").lower()
+                l_name = (league_info.get("name") or "").lower()
+
+                matched_code = None
+                if "knvb" in l_slug or "knvb" in l_name or "dutch cup" in l_name:
+                    matched_code = "KNVB"
+                elif "women" in l_slug and "champion" in l_slug:
+                    matched_code = "UWCL"
+
+                if not matched_code or matched_code not in comp_codes:
+                    continue
+
+                comps = ev.get("competitions", [])
+                if not comps:
+                    continue
+                comp0 = comps[0]
+                competitors = comp0.get("competitors", [])
+                home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                if not home_c or not away_c:
+                    continue
+
+                h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
+                a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
+                utc_dt = ev.get("date", "")
+                local_dt = parse_local_dt(utc_dt)
+                local_day_key = local_dt.strftime("%Y-%m-%d") if local_dt else utc_dt[:10]
+
+                key = f"{matched_code}_{h_name.lower()}_{a_name.lower()}_{local_day_key}"
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
+                if "POSTPONED" in st_name or "CANCELLED" in st_name or "CANCELED" in st_name:
+                    continue
+                if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
+                    norm_st = "IN_PLAY"
+                elif "FINAL" in st_name or "FULL" in st_name:
+                    norm_st = "FINISHED"
+                else:
+                    norm_st = "TIMED"
+
+                title, flag = ALL_COMPETITIONS.get(matched_code, (matched_code, ""))
+                found.append(
+                    {
+                        "id": f"espn_all_{ev.get('id', key)}",
+                        "utcDate": utc_dt,
+                        "status": norm_st,
+                        "competition": {"code": matched_code, "name": title},
+                        "area": {"flag": flag},
+                        "homeTeam": {
+                            "name": h_name,
+                            "shortName": h_name,
+                            "crest": home_c.get("team", {}).get("logo", ""),
+                        },
+                        "awayTeam": {
+                            "name": a_name,
+                            "shortName": a_name,
+                            "crest": away_c.get("team", {}).get("logo", ""),
+                        },
+                        "score": {
+                            "fullTime": {
+                                "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
+                                "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
+                            }
+                        },
+                    }
+                )
+        except Exception:
+            pass
 
     return found
 
@@ -667,7 +786,7 @@ def main() -> None:
             key="selected_leagues",
             format_func=lambda c: ALL_COMPETITIONS[c][0],
         )
-        search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Barcelona...")
+        search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
         f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
@@ -709,7 +828,9 @@ def main() -> None:
         (chosen_date.isoformat(),),
     )
 
-    all_matches = fd_matches + extra_matches + st.session_state.custom_matches
+    dated_cup_matches = build_dated_cup_fixtures(chosen_date.isoformat(), selected_leagues)
+
+    all_matches = fd_matches + extra_matches + dated_cup_matches + st.session_state.custom_matches
     live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED")]
 
     col_live, _ = st.columns([1.4, 3.6])
@@ -726,6 +847,7 @@ def main() -> None:
 
     def filter_for_date(target_day) -> list[dict]:
         res = []
+        seen_ids: set[str] = set()
         for m in all_matches:
             comp_code = m.get("competition", {}).get("code")
             if selected_leagues and comp_code not in selected_leagues:
@@ -744,6 +866,11 @@ def main() -> None:
             a_name = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
             if query and query not in h_name.lower() and query not in a_name.lower():
                 continue
+
+            dedup_key = f"{comp_code}_{h_name.lower()}_{a_name.lower()}_{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
+            if dedup_key in seen_ids:
+                continue
+            seen_ids.add(dedup_key)
             res.append(m)
         return res
 
