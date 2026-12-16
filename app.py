@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import html
+import io
+import json
 import time
 from zoneinfo import ZoneInfo
 
@@ -263,12 +265,40 @@ CUP_META = {
     "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"], ""),
 }
 
-OPENFOOTBALL_URLS = {
-    "PL": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json",
-    "PD": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/es.1.json",
-    "BL1": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/de.1.json",
-    "SA": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/it.1.json",
-    "FL1": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/fr.1.json",
+OPENFOOTBALL_MULTI_URLS: dict[str, list[str]] = {
+    "PL": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/en.1.json",
+    ],
+    "PD": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/es.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/es.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/es.1.json",
+    ],
+    "SD": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/es.2.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/es.2.json",
+    ],
+    "BL1": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/de.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/de.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/de.1.json",
+    ],
+    "SA": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/it.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/it.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json",
+    ],
+    "FL1": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/fr.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/fr.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/fr.1.json",
+    ],
+    "ELC": [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.2.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/en.2.json",
+    ],
 }
 
 ALL_COMPETITIONS = {
@@ -335,6 +365,49 @@ def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
     if mkt == "BTTS NO":
         return hg == 0 or ag == 0
     return False
+
+
+def parse_uploaded_history(uploaded_file) -> pd.DataFrame:
+    if uploaded_file is None:
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
+    try:
+        raw_bytes = uploaded_file.getvalue()
+        name_low = (uploaded_file.name or "").lower()
+        if name_low.endswith(".json"):
+            payload = json.loads(raw_bytes.decode("utf-8"))
+            records = payload.get("matches", payload) if isinstance(payload, dict) else payload
+            df_u = pd.DataFrame(records)
+        else:
+            df_u = pd.read_csv(io.BytesIO(raw_bytes))
+
+        col_map = {}
+        for c in df_u.columns:
+            cl = str(c).strip().lower()
+            if cl in ("date", "fecha"):
+                col_map[c] = "date"
+            elif cl in ("home", "local", "hometeam", "team1"):
+                col_map[c] = "home"
+            elif cl in ("away", "visita", "visitante", "awayteam", "team2"):
+                col_map[c] = "away"
+            elif cl in ("home_goals", "goles_local", "hg", "ft_home"):
+                col_map[c] = "home_goals"
+            elif cl in ("away_goals", "goles_visita", "ag", "ft_away"):
+                col_map[c] = "away_goals"
+
+        df_u = df_u.rename(columns=col_map)
+        needed = {"home", "away", "home_goals", "away_goals"}
+        if not needed.issubset(df_u.columns):
+            return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
+        if "date" not in df_u.columns:
+            df_u["date"] = ""
+        df_u["home_goals"] = pd.to_numeric(df_u["home_goals"], errors="coerce")
+        df_u["away_goals"] = pd.to_numeric(df_u["away_goals"], errors="coerce")
+        df_u = df_u.dropna(subset=["home", "away", "home_goals", "away_goals"])
+        df_u["home_goals"] = df_u["home_goals"].astype(int)
+        df_u["away_goals"] = df_u["away_goals"].astype(int)
+        return df_u[["date", "home", "away", "home_goals", "away_goals"]]
+    except Exception:
+        return pd.DataFrame(columns=["date", "home", "away", "home_goals", "away_goals"])
 
 
 def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
@@ -625,8 +698,8 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
         except Exception:
             pass
 
-    of_url = OPENFOOTBALL_URLS.get(target_code)
-    if of_url and len(rows) < 25:
+    of_urls = OPENFOOTBALL_MULTI_URLS.get(target_code, [])
+    for of_url in of_urls:
         try:
             r_of = requests.get(of_url, timeout=8)
             if r_of.status_code == 200:
@@ -646,7 +719,8 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                         })
                         of_count += 1
                 if of_count > 0:
-                    sources_used.append(f"openfootball ({of_count})")
+                    season_lbl = of_url.split("/")[-2]
+                    sources_used.append(f"openfootball {season_lbl} ({of_count})")
         except Exception:
             pass
 
@@ -700,7 +774,7 @@ def teams_match_loosely(target_name: str, candidate_name: str) -> bool:
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> list[dict]:
+def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_custom: pd.DataFrame) -> list[dict]:
     h2h_items: list[dict] = []
     seen_keys: set[str] = set()
 
@@ -723,18 +797,19 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> l
                 "away_goals": ag_i,
             })
 
-    if not df_comp.empty and {"home", "away", "home_goals", "away_goals"}.issubset(df_comp.columns):
-        for _, row in df_comp.iterrows():
-            eh = str(row["home"])
-            ea = str(row["away"])
-            if same_pair(eh, ea):
-                add_item(
-                    str(row.get("date") or ""),
-                    eh,
-                    ea,
-                    int(row["home_goals"]),
-                    int(row["away_goals"]),
-                )
+    for src_df in [df_custom, df_comp]:
+        if src_df is not None and not src_df.empty and {"home", "away", "home_goals", "away_goals"}.issubset(src_df.columns):
+            for _, row in src_df.iterrows():
+                eh = str(row["home"])
+                ea = str(row["away"])
+                if same_pair(eh, ea):
+                    add_item(
+                        str(row.get("date") or ""),
+                        eh,
+                        ea,
+                        int(row["home_goals"]),
+                        int(row["away_goals"]),
+                    )
 
     for q_team in [home_team, away_team]:
         if len(h2h_items) >= 5:
@@ -1033,6 +1108,13 @@ def main() -> None:
             options=["Conservador (@1.15+)", "Equilibrado (EV + Probabilidad)"],
             key="risk_profile",
         )
+        uploaded_hist = st.file_uploader(
+            "Historial H2H propio (CSV / JSON)",
+            type=["csv", "json"],
+            help="Columnas: date, home, away, home_goals, away_goals",
+        )
+        df_custom_hist = parse_uploaded_history(uploaded_hist)
+
         if st.button("🔄 Actualizar datos ahora", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
@@ -1061,7 +1143,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">REAL H2H + POISSON • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">MULTI-SOURCE REAL H2H + POISSON • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1192,7 +1274,7 @@ def main() -> None:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
 
-                h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist)
+                h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist, df_custom_hist)
                 pred = analyze_match_poisson(df_hist, h2h_list, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
@@ -1242,62 +1324,4 @@ def main() -> None:
                     f'<div class="match-right">'
                     f'{stars_html}'
                     f'<div class="pick-box">'
-                    f'<div class="pick-market">{html.escape(pred["market"])}{top1_badge}</div>'
-                    f'<div class="pick-odds">@{pred["odds"]:.2f}</div>'
-                    f'<div class="pick-prob">{pred["prob"]*100:.0f}% prob</div>'
-                    f'</div>'
-                    f'</div>'
-                    f'</div>'
-                )
-                st.markdown(card_html, unsafe_allow_html=True)
-
-                if st.button(f"Ver detalle Poisson: {h_name} vs {a_name}", key=f"btn_{match_key}", use_container_width=True):
-                    st.session_state.active_match_label = None if is_selected else match_key
-                    st.rerun()
-
-                if st.session_state.active_match_label == match_key:
-                    c1, c2, c3 = st.columns(3)
-                    c1.metric("Local (1)", f"{pred['p_home']*100:.1f}%")
-                    c2.metric("Empate (X)", f"{pred['p_draw']*100:.1f}%")
-                    c3.metric("Visita (2)", f"{pred['p_away']*100:.1f}%")
-
-                    st.caption(
-                        f"λ Local: {pred['lam_h']:.2f} | λ Visita: {pred['lam_a']:.2f} | "
-                        f"+1.5: {pred['p_over_15']*100:.0f}% | +2.5: {pred['p_over_25']*100:.0f}% | -3.5: {pred['p_under_35']*100:.0f}%"
-                    )
-                    top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
-                    st.write(f"**Marcadores más probables:** {top_str}")
-                    st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
-                    if h2h_list:
-                        h2h_txt = " | ".join(
-                            [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in h2h_list]
-                        )
-                        st.write(f"**Últimos enfrentamientos directos reales ({len(h2h_list)}/5):** {h2h_txt}")
-                    else:
-                        st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las APIs gratuitas consultadas para este cruce.")
-                    st.caption(
-                        f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
-                        f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
-                    )
-
-    with st.expander("➕ Agregar partido manual (Copas / Torneos)"):
-        with st.form("manual_cup_form", clear_on_submit=True):
-            m_comp = st.selectbox(
-                "Competición",
-                options=list(ALL_COMPETITIONS.keys()),
-                format_func=lambda c: ALL_COMPETITIONS[c][0],
-            )
-            col_h, col_a, col_t = st.columns([2, 2, 1])
-            m_home = col_h.text_input("Equipo local")
-            m_away = col_a.text_input("Equipo visitante")
-            m_time = col_t.text_input("Hora (HH:MM)", value="14:00")
-            submitted = st.form_submit_button("Añadir partido")
-            if submitted and m_home.strip() and m_away.strip():
-                st.session_state.custom_matches.append(
-                    build_manual_cup_match(m_comp, m_home.strip(), m_away.strip(), m_time, chosen_date.isoformat())
-                )
-                st.rerun()
-
-
-if __name__ == "__main__":
-    main()
+                    f'<div class="pick
