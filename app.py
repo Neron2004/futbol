@@ -79,7 +79,11 @@ st.markdown(
         border: 1px solid #222a2f;
         border-radius: 14px;
         padding: 14px 16px;
-        margin-bottom: 10px;
+        margin-bottom: 6px;
+    }
+    .match-row.selected-card {
+        border-color: #a3e635;
+        background-color: #192218;
     }
     .match-left {
         display: flex;
@@ -420,6 +424,9 @@ def analyze_match_poisson(
         "stars": stars,
         "lam_h": lam_h,
         "lam_a": lam_a,
+        "p_home": p_home,
+        "p_draw": p_draw,
+        "p_away": p_away,
         "exp_total_goals": exp_total_goals,
         "p_over_15": p_over_15,
         "p_over_25": p_over_25,
@@ -465,6 +472,8 @@ if "only_live" not in st.session_state:
     st.session_state.only_live = False
 if "custom_matches" not in st.session_state:
     st.session_state.custom_matches = []
+if "active_match_label" not in st.session_state:
+    st.session_state.active_match_label = None
 
 with st.sidebar:
     st.header("Configuración")
@@ -602,7 +611,7 @@ else:
         df_hist = fetch_finished_by_comp(comp_code, api_token)
         is_cup = comp_code in CUP_CODES
 
-        for m in matches_list:
+        for idx_m, m in enumerate(matches_list):
             home_obj = m.get("homeTeam", {})
             away_obj = m.get("awayTeam", {})
             home_name = home_obj.get("shortName") or home_obj.get("name", "Local")
@@ -621,8 +630,11 @@ else:
                 time_display = f"{score.get('home', 0)}-{score.get('away', 0)}"
 
             info = analyze_match_poisson(df_hist, home_full, away_full, is_cup=is_cup)
-            match_label = f"{home_name} vs {away_name} ({comp_title})"
-            match_details_map[match_label] = (home_name, away_name, info)
+            match_label = f"{home_name} vs {away_name} ({comp_title}) [{time_display}]"
+            match_details_map[match_label] = (home_name, away_name, comp_title, time_display, info)
+
+            is_selected = st.session_state.active_match_label == match_label
+            card_cls = "match-row selected-card" if is_selected else "match-row"
 
             filled_stars = "★" * info["stars"]
             empty_stars = "★" * (5 - info["stars"])
@@ -635,7 +647,7 @@ else:
             safe_time = html.escape(time_display)
 
             card_html = (
-                f'<div class="match-row">'
+                f'<div class="{card_cls}">'
                 f'<div class="match-left">'
                 f'<span class="{time_class}">{safe_time}</span>'
                 f'<div class="teams-col">'
@@ -660,16 +672,45 @@ else:
             )
             st.markdown(card_html, unsafe_allow_html=True)
 
+            btn_key = f"pick_btn_{comp_code}_{m.get('id', idx_m)}_{idx_m}"
+            if st.button(
+                "✅ Viendo predicciones de este partido" if is_selected else f"📊 Ver predicciones: {home_name} vs {away_name}",
+                key=btn_key,
+                use_container_width=True,
+                type="primary" if is_selected else "secondary",
+            ):
+                st.session_state.active_match_label = match_label
+                st.rerun()
+
 if match_details_map:
-    with st.expander("📊 Detalle del partido: goles, córners, tarjetas, quién anota y matriz", expanded=True):
-        selected_detail = st.selectbox("Selecciona un encuentro", list(match_details_map.keys()))
-        h_n, a_n, info = match_details_map[selected_detail]
+    labels_list = list(match_details_map.keys())
+    if st.session_state.active_match_label not in match_details_map:
+        st.session_state.active_match_label = labels_list[0]
+
+    with st.expander("📊 Predicciones completas del partido y todos los encuentros", expanded=True):
+        selected_detail = st.selectbox(
+            "Partido seleccionado",
+            options=labels_list,
+            index=labels_list.index(st.session_state.active_match_label),
+            key="detail_match_selector",
+        )
+        st.session_state.active_match_label = selected_detail
+
+        h_n, a_n, comp_lbl, t_lbl, info = match_details_map[selected_detail]
+        st.caption(f"Torneo: **{comp_lbl}** • Hora: **{t_lbl}** • Pick principal: **{info['market']}** ({info['prob']*100:.0f}% | Cuota justa {info['odds']:.2f})")
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Goles esperados", f"{info['exp_total_goals']:.2f}", f"{h_n[:10]} {info['lam_h']:.2f} | {a_n[:10]} {info['lam_a']:.2f}")
         c2.metric("Más 2.5 / BTTS", f"{info['p_over_25']*100:.0f}% / {info['p_btts']*100:.0f}%", f"Más 1.5: {info['p_over_15']*100:.0f}%")
         c3.metric("Córners est.", f"~{info['exp_corners']:.1f}", "Estimación modelo")
         c4.metric("Tarjetas est.", f"~{info['exp_cards']:.1f}", "Estimación modelo")
+
+        st.markdown("**Probabilidades de resultado y doble oportunidad**")
+        r1, r2, r3, r4 = st.columns(4)
+        r1.write(f"• **1 ({h_n}):** **{info['p_home']*100:.0f}%**")
+        r2.write(f"• **X (Empate):** **{info['p_draw']*100:.0f}%**")
+        r3.write(f"• **2 ({a_n}):** **{info['p_away']*100:.0f}%**")
+        r4.write(f"• **Menos 3.5 goles:** **{info['p_under_35']*100:.0f}%**")
 
         st.markdown("**Quién podría marcar (probabilidad de anotar al menos 1 gol)**")
         q1, q2, q3 = st.columns(3)
@@ -688,6 +729,26 @@ if match_details_map:
         )
         st.dataframe(df_mat, use_container_width=True)
 
+        st.markdown("---")
+        st.markdown("**📋 Resumen de todos los partidos filtrados con sus predicciones**")
+        summary_rows = []
+        for lbl, (hn_i, an_i, c_i, t_i, inf_i) in match_details_map.items():
+            summary_rows.append(
+                {
+                    "Hora": t_i,
+                    "Torneo": c_i,
+                    "Partido": f"{hn_i} vs {an_i}",
+                    "Pick": inf_i["market"],
+                    "Prob.": f"{inf_i['prob']*100:.0f}%",
+                    "Cuota": f"{inf_i['odds']:.2f}",
+                    "Goles ~": f"{inf_i['exp_total_goals']:.1f}",
+                    "Córners ~": f"{inf_i['exp_corners']:.1f}",
+                    "Tarj. ~": f"{inf_i['exp_cards']:.1f}",
+                    "BTTS": f"{inf_i['p_btts']*100:.0f}%",
+                }
+            )
+        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+
 with st.expander("➕ Agregar partido rápido para calcular pronóstico", expanded=True):
     m_comp = st.selectbox("Torneo", options=list(CUP_META.keys()), format_func=lambda c: CUP_META[c][0])
     c_h, c_a, c_t = st.columns([2, 2, 1])
@@ -698,13 +759,17 @@ with st.expander("➕ Agregar partido rápido para calcular pronóstico", expand
         if m_home.strip() and m_away.strip():
             if m_comp not in st.session_state.selected_leagues:
                 st.session_state.selected_leagues.append(m_comp)
-            st.session_state.custom_matches.append(
-                build_manual_cup_match(
-                    m_comp,
-                    m_home.strip(),
-                    m_away.strip(),
-                    m_time.strip() or "14:00",
-                    chosen_date.isoformat(),
-                )
+            new_match = build_manual_cup_match(
+                m_comp,
+                m_home.strip(),
+                m_away.strip(),
+                m_time.strip() or "14:00",
+                chosen_date.isoformat(),
+            )
+            st.session_state.custom_matches.append(new_match)
+            comp_title_new = CUP_META[m_comp][0]
+            norm_t_disp = parse_local_dt(new_match["utcDate"]).strftime("%H:%M")
+            st.session_state.active_match_label = (
+                f"{m_home.strip()} vs {m_away.strip()} ({comp_title_new}) [{norm_t_disp}]"
             )
             st.rerun()
