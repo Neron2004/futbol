@@ -896,7 +896,8 @@ def analyze_match_poisson(
         lam_h = float(np.clip(h_att * a_def * avg_h, 0.35, 3.20))
         lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 2.80))
 
-    if h2h_list:
+    # Solo ajustar ligeramente con H2H si hay al menos 3 enfrentamientos directos reales
+    if len(h2h_list) >= 3:
         h_pts = []
         a_pts = []
         for item in h2h_list:
@@ -912,8 +913,8 @@ def analyze_match_poisson(
         if h_pts and a_pts:
             h2h_h_mean = float(np.mean(h_pts))
             h2h_a_mean = float(np.mean(a_pts))
-            lam_h = float(np.clip(0.75 * lam_h + 0.25 * h2h_h_mean, 0.35, 3.20))
-            lam_a = float(np.clip(0.75 * lam_a + 0.25 * h2h_a_mean, 0.25, 2.80))
+            lam_h = float(np.clip(0.85 * lam_h + 0.15 * h2h_h_mean, 0.35, 3.20))
+            lam_a = float(np.clip(0.85 * lam_a + 0.15 * h2h_a_mean, 0.25, 2.80))
 
     r = np.arange(0, max_goals + 1)
     mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
@@ -952,12 +953,12 @@ def analyze_match_poisson(
             if exp_total_goals < 2.45:
                 z -= 0.75 if not is_balanced_ev else 0.45
         elif market_key == "MENOS 3.5":
-            if exp_total_goals <= 3.10:
-                z += 0.35
-            else:
-                z -= (exp_total_goals - 3.10) * 1.1
+            if exp_total_goals > 3.25:
+                z -= (exp_total_goals - 3.25) * 1.1
         elif market_key == "BTTS NO":
             z += p_low_scoring * 0.9
+        elif market_key == "1X" and is_cup and hg_count < 3:
+            z -= 0.45
 
         ml_p = 1.0 / (1.0 + np.exp(-z))
         blended = 0.60 * base_p + 0.40 * ml_p
