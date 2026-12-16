@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-import hashlib
 import html
 import time
 from zoneinfo import ZoneInfo
@@ -273,32 +272,6 @@ DEFAULT_LEAGUES = ["PL", "PD", "SD", "BL1", "SA", "FL1", "CL"] + list(CUP_META.k
 FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 THESPORTSDB_FREE_URL = "https://www.thesportsdb.com/api/v1/json/123"
-
-# Multiplicadores de jerarquía para evitar que el hash alfabético invierta favoritos claros
-TIER_BOOSTS: dict[str, tuple[float, float]] = {
-    "manchester city": (1.42, 0.72),
-    "barcelona": (1.40, 0.74),
-    "real madrid": (1.38, 0.75),
-    "arsenal": (1.35, 0.75),
-    "chelsea": (1.32, 0.78),
-    "bayern": (1.42, 0.72),
-    "paris saint-germain": (1.36, 0.76),
-    "psg": (1.36, 0.76),
-    "juventus": (1.28, 0.78),
-    "inter": (1.32, 0.76),
-    "lyon": (1.30, 0.78),
-    "feyenoord": (1.32, 0.78),
-    "psv": (1.35, 0.76),
-    "az alkmaar": (1.28, 0.80),
-    "benfica": (1.28, 0.80),
-    "austria wien": (0.84, 1.18),
-    "køge": (0.85, 1.15),
-    "leuven": (0.85, 1.15),
-    "servette": (0.86, 1.14),
-    "veenendaal": (0.78, 1.25),
-    "hoek": (0.78, 1.25),
-    "vitesse": (0.86, 1.15),
-}
 
 
 def get_secret_or_default(key_name: str, default: str = "") -> str:
@@ -603,7 +576,13 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                     hn = m.get("homeTeam", {}).get("name")
                     an = m.get("awayTeam", {}).get("name")
                     if hg is not None and ag is not None and hn and an:
-                        rows.append({"home": hn, "away": an, "home_goals": int(hg), "away_goals": int(ag)})
+                        rows.append({
+                            "date": (m.get("utcDate") or "")[:10],
+                            "home": hn,
+                            "away": an,
+                            "home_goals": int(hg),
+                            "away_goals": int(ag),
+                        })
                         fd_count += 1
                 if fd_count > 0:
                     sources_used.append(f"football-data.org ({fd_count})")
@@ -623,6 +602,7 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
                     ft = score.get("ft") if isinstance(score, dict) else None
                     if ft and len(ft) == 2 and hn and an:
                         rows.append({
+                            "date": m.get("date") or "",
                             "home": hn,
                             "away": an,
                             "home_goals": int(ft[0]),
@@ -635,9 +615,86 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
             pass
 
     if not sources_used:
-        sources_used.append("Perfil estadístico base (Poisson + Dixon-Coles + Logística)")
+        sources_used.append("Sin historial cargado (solo promedio neutral)")
 
     return pd.DataFrame(rows), sources_used
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> list[dict]:
+    """Busca hasta los últimos 5 enfrentamientos reales entre home_team y away_team en datos cargados y TheSportsDB."""
+    h2h_items: list[dict] = []
+    seen_keys: set[str] = set()
+
+    def normalize_tok(name: str) -> str:
+        return (
+            name.lower()
+            .replace("futbol club", "")
+            .replace("fútbol club", "")
+            .replace("deportivo", "")
+            .replace("club", "")
+            .replace("fc", "")
+            .replace("cf", "")
+            .strip()
+        )
+
+    th = normalize_tok(home_team)
+    ta = normalize_tok(away_team)
+
+    def same_pair(a: str, b: str) -> bool:
+        na, nb = normalize_tok(a), normalize_tok(b)
+        cond1 = (th and th in na) and (ta and ta in nb)
+        cond2 = (th and th in nb) and (ta and ta in na)
+        return cond1 or cond2
+
+    if not df_comp.empty and {"home", "away", "home_goals", "away_goals"}.issubset(df_comp.columns):
+        for _, row in df_comp.iterrows():
+            if same_pair(str(row["home"]), str(row["away"])):
+                d_str = str(row.get("date") or "")
+                key = f"{d_str}_{row['home']}_{row['away']}_{row['home_goals']}_{row['away_goals']}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    h2h_items.append({
+                        "date": d_str,
+                        "home": str(row["home"]),
+                        "away": str(row["away"]),
+                        "home_goals": int(row["home_goals"]),
+                        "away_goals": int(row["away_goals"]),
+                    })
+
+    # Consulta adicional real en TheSportsDB buscando eventos del equipo local
+    if len(h2h_items) < 5 and th:
+        try:
+            r_s = requests.get(f"{THESPORTSDB_FREE_URL}/searchteams.php", params={"t": home_team}, timeout=6)
+            if r_s.status_code == 200:
+                teams = (r_s.json().get("teams") or [])
+                if teams:
+                    team_id = teams[0].get("idTeam")
+                    if team_id:
+                        r_l = requests.get(f"{THESPORTSDB_FREE_URL}/eventslast.php", params={"id": team_id}, timeout=6)
+                        if r_l.status_code == 200:
+                            for ev in (r_l.json().get("results") or []):
+                                eh = ev.get("strHomeTeam") or ""
+                                ea = ev.get("strAwayTeam") or ""
+                                hg = ev.get("intHomeScore")
+                                ag = ev.get("intAwayScore")
+                                if eh and ea and str(hg).isdigit() and str(ag).isdigit() and same_pair(eh, ea):
+                                    d_str = ev.get("dateEvent") or ""
+                                    key = f"{d_str}_{eh}_{ea}_{hg}_{ag}"
+                                    if key not in seen_keys:
+                                        seen_keys.add(key)
+                                        h2h_items.append({
+                                            "date": d_str,
+                                            "home": eh,
+                                            "away": ea,
+                                            "home_goals": int(hg),
+                                            "away_goals": int(ag),
+                                        })
+        except Exception:
+            pass
+
+    h2h_items.sort(key=lambda x: x.get("date") or "", reverse=True)
+    return h2h_items[:5]
 
 
 def weighted_mean(series: pd.Series, decay: float = 0.96) -> float:
@@ -659,61 +716,64 @@ def match_team_rows(df: pd.DataFrame, col: str, team_name: str) -> pd.DataFrame:
     return exact
 
 
-def team_profile(team_name: str) -> tuple[float, float, float, float]:
-    norm = team_name.lower().strip()
-    digest = hashlib.md5(norm.encode("utf-8")).digest()
-    u1, u2, u3, u4 = digest[0] / 255.0, digest[1] / 255.0, digest[2] / 255.0, digest[3] / 255.0
-    att = 0.85 + u1 * 0.35
-    dfn = 0.88 + u2 * 0.30
-    for key, (t_att, t_def) in TIER_BOOSTS.items():
-        if key in norm:
-            att = t_att
-            dfn = t_def
-            break
-    return (att, dfn, 0.85 + u3 * 0.30, 0.85 + u4 * 0.30)
-
-
 def analyze_match_poisson(
     df: pd.DataFrame,
+    h2h_list: list[dict],
     home_team: str,
     away_team: str,
     is_cup: bool = False,
     risk_profile: str = "Conservador (@1.15+)",
     max_goals: int = 6,
 ) -> dict:
-    h_att_b, h_def_b, h_crn_p, h_crd_p = team_profile(home_team)
-    a_att_b, a_def_b, a_crn_p, a_crd_p = team_profile(away_team)
-
     has_real_hist = (not df.empty) and (len(df) >= 5)
     hg_count = 0
     ag_count = 0
 
     if not has_real_hist:
-        avg_h, avg_a = (1.32, 0.92) if is_cup else (1.35, 1.00)
-        lam_h = float(np.clip(h_att_b * a_def_b * avg_h, 0.45, 3.20))
-        lam_a = float(np.clip(a_att_b * h_def_b * avg_a, 0.25, 2.60))
+        avg_h, avg_a = (1.15, 1.15) if is_cup else (1.25, 1.05)
+        lam_h = avg_h
+        lam_a = avg_a
     else:
-        avg_h = float(np.clip(weighted_mean(df["home_goals"]), 0.75, 1.85))
-        avg_a = float(np.clip(weighted_mean(df["away_goals"]), 0.65, 1.65))
+        avg_h = float(np.clip(weighted_mean(df["home_goals"]), 0.70, 1.90))
+        avg_a = float(np.clip(weighted_mean(df["away_goals"]), 0.60, 1.70))
         hg = match_team_rows(df, "home", home_team)
         ag = match_team_rows(df, "away", away_team)
         hg_count = len(hg)
         ag_count = len(ag)
-        prior_w = 4.0 if is_cup else 3.0
+        prior_w = 3.0 if is_cup else 2.5
 
-        raw_h_att = float(np.clip(weighted_mean(hg["home_goals"]) / avg_h, 0.65, 1.55)) if not hg.empty else h_att_b
-        raw_h_def = float(np.clip(weighted_mean(hg["away_goals"]) / avg_a, 0.65, 1.50)) if not hg.empty else h_def_b
-        raw_a_att = float(np.clip(weighted_mean(ag["away_goals"]) / avg_a, 0.65, 1.55)) if not ag.empty else a_att_b
-        raw_a_def = float(np.clip(weighted_mean(ag["home_goals"]) / avg_h, 0.65, 1.50)) if not ag.empty else a_def_b
+        raw_h_att = float(np.clip(weighted_mean(hg["home_goals"]) / avg_h, 0.55, 1.70)) if not hg.empty else 1.0
+        raw_h_def = float(np.clip(weighted_mean(hg["away_goals"]) / avg_a, 0.55, 1.60)) if not hg.empty else 1.0
+        raw_a_att = float(np.clip(weighted_mean(ag["away_goals"]) / avg_a, 0.55, 1.70)) if not ag.empty else 1.0
+        raw_a_def = float(np.clip(weighted_mean(ag["home_goals"]) / avg_h, 0.55, 1.60)) if not ag.empty else 1.0
 
-        h_att = (raw_h_att * len(hg) + h_att_b * prior_w) / (len(hg) + prior_w)
-        h_def = (raw_h_def * len(hg) + h_def_b * prior_w) / (len(hg) + prior_w)
-        a_att = (raw_a_att * len(ag) + a_att_b * prior_w) / (len(ag) + prior_w)
-        a_def = (raw_a_def * len(ag) + a_def_b * prior_w) / (len(ag) + prior_w)
+        h_att = (raw_h_att * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        h_def = (raw_h_def * len(hg) + 1.0 * prior_w) / (len(hg) + prior_w)
+        a_att = (raw_a_att * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
+        a_def = (raw_a_def * len(ag) + 1.0 * prior_w) / (len(ag) + prior_w)
 
-        cup_factor = 0.94 if is_cup else 1.0
-        lam_h = float(np.clip(h_att * a_def * avg_h * cup_factor, 0.45, 3.25))
-        lam_a = float(np.clip(a_att * h_def * avg_a * cup_factor, 0.25, 2.75))
+        lam_h = float(np.clip(h_att * a_def * avg_h, 0.35, 3.20))
+        lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 2.80))
+
+    # Ajuste con enfrentamientos directos reales (H2H hasta 5 partidos)
+    if h2h_list:
+        h_pts = []
+        a_pts = []
+        for item in h2h_list:
+            eh = (item.get("home") or "").lower()
+            hg_i = int(item.get("home_goals", 0))
+            ag_i = int(item.get("away_goals", 0))
+            if home_team.lower() in eh:
+                h_pts.append(hg_i)
+                a_pts.append(ag_i)
+            else:
+                h_pts.append(ag_i)
+                a_pts.append(hg_i)
+        if h_pts and a_pts:
+            h2h_h_mean = float(np.mean(h_pts))
+            h2h_a_mean = float(np.mean(a_pts))
+            lam_h = float(np.clip(0.75 * lam_h + 0.25 * h2h_h_mean, 0.35, 3.20))
+            lam_a = float(np.clip(0.75 * lam_a + 0.25 * h2h_a_mean, 0.25, 2.80))
 
     r = np.arange(0, max_goals + 1)
     mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
@@ -751,14 +811,6 @@ def analyze_match_poisson(
             z -= p_low_scoring * (2.4 if not is_balanced_ev else 1.8)
             if exp_total_goals < 2.45:
                 z -= 0.75 if not is_balanced_ev else 0.45
-        elif market_key == "1X":
-            # Si el local supera claramente al visitante en λ, 1X es más sólido
-            if lam_h > lam_a + 0.45:
-                z += 0.25
-        elif market_key == "X2":
-            # Penaliza X2 cuando el equipo local tiene ventaja clara en λ
-            if lam_h > lam_a + 0.35:
-                z -= 0.85
         elif market_key == "MENOS 3.5":
             if exp_total_goals <= 3.10:
                 z += 0.35
@@ -814,19 +866,6 @@ def analyze_match_poisson(
     fair_odds = best_pick["odds"]
     stars = 5 if prob >= 0.78 else 4 if prob >= 0.71 else 3 if prob >= 0.63 else 2
 
-    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.2, 1.0)
-    cup_card_boost = 0.25 if is_cup else 0.0
-    exp_corners = float(
-        np.clip((6.8 + exp_total_goals * 0.85 + closeness * 0.75) * ((h_crn_p + a_crn_p) / 2.0), 7.0, 12.2)
-    )
-    exp_cards = float(
-        np.clip(
-            (2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost) * ((h_crd_p + a_crd_p) / 2.0),
-            2.4,
-            6.2,
-        )
-    )
-
     flat_idx = np.argsort(mat.ravel())[::-1][:3]
     top_scores = []
     for idx in flat_idx:
@@ -861,14 +900,13 @@ def analyze_match_poisson(
         "p_btts_no": p_btts_no,
         "p_home_scores": p_home_scores,
         "p_away_scores": p_away_scores,
-        "exp_corners": exp_corners,
-        "exp_cards": exp_cards,
         "top_scores": top_scores,
         "matrix": mat,
         "has_real_hist": has_real_hist,
         "hist_total": len(df),
         "hg_count": hg_count,
         "ag_count": ag_count,
+        "h2h_list": h2h_list,
         "consensus_label": consensus_label,
         "risk_note": risk_note,
     }
@@ -947,7 +985,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">ENSEMBLE AI • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">REAL H2H + POISSON • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1076,7 +1114,8 @@ def main() -> None:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
 
-                pred = analyze_match_poisson(df_hist, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
+                h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist)
+                pred = analyze_match_poisson(df_hist, h_2h_list := h2h_list, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
                 stars_html = f'<span class="stars-row">{stars_filled}<span class="stars-dim">{stars_empty}</span></span>'
@@ -1108,8 +1147,7 @@ def main() -> None:
                     f'<div class="top3-box">{top3_lines_html}</div>'
                     f'<div class="mini-stats">'
                     f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
-                    f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
-                    f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
+                    f'<span class="mini-pill">H2H reales: {len(h2h_list)}/5</span>'
                     f'<span class="mini-pill">{html.escape(pred["consensus_label"])}</span>'
                     f'</div>'
                     f'</div>'
@@ -1143,6 +1181,13 @@ def main() -> None:
                     top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
                     st.write(f"**Marcadores más probables:** {top_str}")
                     st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
+                    if h2h_list:
+                        h2h_txt = " | ".join(
+                            [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in h2h_list]
+                        )
+                        st.write(f"**Últimos enfrentamientos directos reales ({len(h2h_list)}/5):** {h2h_txt}")
+                    else:
+                        st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las APIs gratuitas consultadas para este cruce.")
                     st.caption(
                         f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
                         f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
