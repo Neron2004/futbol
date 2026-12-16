@@ -333,7 +333,13 @@ def team_profile(team_name: str) -> tuple[float, float, float, float]:
     return (0.72 + u1 * 0.68, 0.75 + u2 * 0.60, 0.78 + u3 * 0.48, 0.75 + u4 * 0.55)
 
 
-def analyze_match_poisson(df: pd.DataFrame, home_team: str, away_team: str, is_cup: bool = False, max_goals: int = 6) -> dict:
+def analyze_match_poisson(
+    df: pd.DataFrame,
+    home_team: str,
+    away_team: str,
+    is_cup: bool = False,
+    max_goals: int = 6,
+) -> dict:
     h_att_b, h_def_b, h_crn_p, h_crd_p = team_profile(home_team)
     a_att_b, a_def_b, a_crn_p, a_crd_p = team_profile(away_team)
 
@@ -383,8 +389,16 @@ def analyze_match_poisson(df: pd.DataFrame, home_team: str, away_team: str, is_c
     closeness = 1.0 - min(abs(lam_h - lam_a) / 2.2, 1.0)
     cup_card_boost = 0.25 if is_cup else 0.0
 
-    exp_corners = float(np.clip((6.8 + exp_total_goals * 0.85 + closeness * 0.75) * ((h_crn_p + a_crn_p) / 2.0), 7.0, 12.2))
-    exp_cards = float(np.clip((2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost) * ((h_crd_p + a_crd_p) / 2.0), 2.4, 6.2))
+    exp_corners = float(
+        np.clip((6.8 + exp_total_goals * 0.85 + closeness * 0.75) * ((h_crn_p + a_crn_p) / 2.0), 7.0, 12.2)
+    )
+    exp_cards = float(
+        np.clip(
+            (2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost) * ((h_crd_p + a_crd_p) / 2.0),
+            2.4,
+            6.2,
+        )
+    )
 
     markets = {
         "1": p_home,
@@ -519,7 +533,12 @@ def main() -> None:
     for idx, d in enumerate(date_options):
         label = "HOY" if d == today_local else f"{DAYS_ES[d.weekday()]} {d.day}"
         is_active = st.session_state.selected_day_idx == idx and not st.session_state.only_live
-        if cols_days[idx].button(label, key=f"day_{idx}", use_container_width=True, type="primary" if is_active else "secondary"):
+        if cols_days[idx].button(
+            label,
+            key=f"day_{idx}",
+            use_container_width=True,
+            type="primary" if is_active else "secondary",
+        ):
             st.session_state.selected_day_idx = idx
             st.session_state.only_live = False
             st.rerun()
@@ -540,7 +559,11 @@ def main() -> None:
 
     col_live, _ = st.columns([1.4, 3.6])
     with col_live:
-        if st.button(f"🟠 LIVE {len(live_matches)}", use_container_width=True, type="primary" if st.session_state.only_live else "secondary"):
+        if st.button(
+            f"🟠 LIVE {len(live_matches)}",
+            use_container_width=True,
+            type="primary" if st.session_state.only_live else "secondary",
+        ):
             st.session_state.only_live = not st.session_state.only_live
             st.rerun()
 
@@ -574,7 +597,9 @@ def main() -> None:
             grouped.setdefault(m.get("competition", {}).get("code", "OTHER"), []).append(m)
 
         for comp_code, matches_list in grouped.items():
-            comp_title, default_flag = ALL_COMPETITIONS.get(comp_code, (matches_list[0].get("competition", {}).get("name", comp_code), ""))
+            comp_title, default_flag = ALL_COMPETITIONS.get(
+                comp_code, (matches_list[0].get("competition", {}).get("name", comp_code), "")
+            )
             flag_url = matches_list[0].get("area", {}).get("flag") or default_flag
             st.markdown(
                 f'<div class="league-header"><img src="{html.escape(flag_url)}" class="league-flag" onerror="this.style.display=\'none\'"/><span>{html.escape(comp_title)}</span></div>',
@@ -663,8 +688,16 @@ def main() -> None:
             )
 
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Goles esperados", f"{info['exp_total_goals']:.2f}", f"{h_n[:10]} {info['lam_h']:.2f} | {a_n[:10]} {info['lam_a']:.2f}")
-            c2.metric("Más 2.5 / BTTS", f"{info['p_over_25']*100:.0f}% / {info['p_btts']*100:.0f}%", f"Más 1.5: {info['p_over_15']*100:.0f}%")
+            c1.metric(
+                "Goles esperados",
+                f"{info['exp_total_goals']:.2f}",
+                f"{h_n[:10]} {info['lam_h']:.2f} | {a_n[:10]} {info['lam_a']:.2f}",
+            )
+            c2.metric(
+                "Más 2.5 / BTTS",
+                f"{info['p_over_25']*100:.0f}% / {info['p_btts']*100:.0f}%",
+                f"Más 1.5: {info['p_over_15']*100:.0f}%",
+            )
             c3.metric("Córners est.", f"~{info['exp_corners']:.1f}", "Estimación modelo")
             c4.metric("Tarjetas est.", f"~{info['exp_cards']:.1f}", "Estimación modelo")
 
@@ -730,4 +763,20 @@ def main() -> None:
                     chosen_date.isoformat(),
                 )
                 st.session_state.custom_matches.append(new_match)
-                comp_title_new = CUP_META[m
+                comp_title_new = CUP_META[m_comp][0]
+                dt_new = parse_local_dt(new_match["utcDate"])
+                norm_t_disp = dt_new.strftime("%H:%M") if dt_new else "14:00"
+                st.session_state.active_match_label = (
+                    f"{m_home.strip()} vs {m_away.strip()} ({comp_title_new}) [{norm_t_disp}]"
+                )
+                st.rerun()
+        if col_clr.button("Borrar extras", use_container_width=True):
+            st.session_state.custom_matches = []
+            st.session_state.active_match_label = None
+            st.rerun()
+
+
+try:
+    main()
+except Exception as e:
+    st.error(f"Ocurrió un error al cargar la app: {e}")
