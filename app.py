@@ -219,7 +219,6 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
-# (nombre, bandera, liga_referencia, id_thesportsdb, slug_espn)
 CUP_META = {
     "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league"),
     "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey"),
@@ -240,7 +239,6 @@ CUP_CODES = ["CL"] + list(CUP_META.keys())
 DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "UWCL", "CDR", "FAC", "EFL", "DFB", "CIT", "KNVB"]
 
 FD_BASE_URL = "https://api.football-data.org/v4"
-TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/3"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 
 
@@ -264,7 +262,6 @@ def parse_local_dt(utc_str: str) -> datetime | None:
 
 
 def build_auto_fallback_matches(date_iso: str) -> list[dict]:
-    """Cartelera automática de respaldo para que siempre haya partidos listos sin teclearlos."""
     sample_fixtures = [
         ("PD", "FC Barcelona", "Atlético Madrid", "14:00"),
         ("PD", "Real Betis", "Celta Vigo", "12:00"),
@@ -317,7 +314,6 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, ...]) -> list[dict]:
-    """Busca automáticamente partidos en ESPN y TheSportsDB para ligas y copas gratuitas."""
     espn_map = {
         "PL": ("eng.1", ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
         "PD": ("esp.1", ALL_COMPETITIONS["PD"][0], ALL_COMPETITIONS["PD"][1]),
@@ -702,38 +698,4 @@ def main() -> None:
                 if m.get("status") not in ("IN_PLAY", "PAUSED"):
                     continue
             elif target_day is not None:
-                if local_dt is None or local_dt.date() != target_day:
-                    continue
-            home_n = (m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "").lower()
-            away_n = (m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "").lower()
-            if query and query not in home_n and query not in away_n:
-                continue
-            m_copy = dict(m)
-            m_copy["_local_dt"] = local_dt
-            res.append(m_copy)
-        return res
-
-    filtered = filter_for_date(chosen_date)
-
-    # Si ese día exacto no tiene partidos en las APIs, cargamos automáticamente la cartelera del día/ventana
-    if not filtered and not st.session_state.only_live:
-        any_window = filter_for_date(None)
-        if any_window:
-            filtered = any_window[:12]
-        else:
-            fallback = build_auto_fallback_matches(chosen_date.isoformat())
-            for m in fallback:
-                comp_code = m.get("competition", {}).get("code")
-                if selected_leagues and comp_code not in selected_leagues:
-                    continue
-                home_n = m["homeTeam"]["name"].lower()
-                away_n = m["awayTeam"]["name"].lower()
-                if query and query not in home_n and query not in away_n:
-                    continue
-                m_copy = dict(m)
-                m_copy["_local_dt"] = parse_local_dt(m.get("utcDate", ""))
-                filtered.append(m_copy)
-
-    match_details_map = {}
-
-    if not
+                if
