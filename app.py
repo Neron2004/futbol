@@ -896,7 +896,6 @@ def analyze_match_poisson(
         lam_h = float(np.clip(h_att * a_def * avg_h, 0.35, 3.20))
         lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 2.80))
 
-    # Solo ajustar ligeramente con H2H si hay al menos 3 enfrentamientos directos reales
     if len(h2h_list) >= 3:
         h_pts = []
         a_pts = []
@@ -949,16 +948,18 @@ def analyze_match_poisson(
     def logistic_consistency(base_p: float, market_key: str) -> float:
         z = (base_p - 0.5) * 4.5
         if market_key == "MÁS 1.5":
-            z -= p_low_scoring * (2.4 if not is_balanced_ev else 1.8)
-            if exp_total_goals < 2.45:
-                z -= 0.75 if not is_balanced_ev else 0.45
+            z -= p_low_scoring * (2.2 if not is_balanced_ev else 1.6)
+            if exp_total_goals >= 2.30:
+                z += 0.35
+            elif exp_total_goals < 2.15:
+                z -= 0.70 if not is_balanced_ev else 0.45
         elif market_key == "MENOS 3.5":
-            if exp_total_goals > 3.25:
-                z -= (exp_total_goals - 3.25) * 1.1
+            if exp_total_goals > 2.50:
+                z -= (exp_total_goals - 2.50) * 1.45
         elif market_key == "BTTS NO":
             z += p_low_scoring * 0.9
         elif market_key == "1X" and is_cup and hg_count < 3:
-            z -= 0.45
+            z -= 0.85
 
         ml_p = 1.0 / (1.0 + np.exp(-z))
         blended = 0.60 * base_p + 0.40 * ml_p
