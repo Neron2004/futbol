@@ -1324,4 +1324,62 @@ def main() -> None:
                     f'<div class="match-right">'
                     f'{stars_html}'
                     f'<div class="pick-box">'
-                    f'<div class="pick
+                    f'<div class="pick-market">{html.escape(pred["market"])}{top1_badge}</div>'
+                    f'<div class="pick-odds">@{pred["odds"]:.2f}</div>'
+                    f'<div class="pick-prob">{pred["prob"]*100:.0f}% prob</div>'
+                    f'</div>'
+                    f'</div>'
+                    f'</div>'
+                )
+                st.markdown(card_html, unsafe_allow_html=True)
+
+                if st.button(f"Ver detalle Poisson: {h_name} vs {a_name}", key=f"btn_{match_key}", use_container_width=True):
+                    st.session_state.active_match_label = None if is_selected else match_key
+                    st.rerun()
+
+                if st.session_state.active_match_label == match_key:
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("Local (1)", f"{pred['p_home']*100:.1f}%")
+                    c2.metric("Empate (X)", f"{pred['p_draw']*100:.1f}%")
+                    c3.metric("Visita (2)", f"{pred['p_away']*100:.1f}%")
+
+                    st.caption(
+                        f"λ Local: {pred['lam_h']:.2f} | λ Visita: {pred['lam_a']:.2f} | "
+                        f"+1.5: {pred['p_over_15']*100:.0f}% | +2.5: {pred['p_over_25']*100:.0f}% | -3.5: {pred['p_under_35']*100:.0f}%"
+                    )
+                    top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
+                    st.write(f"**Marcadores más probables:** {top_str}")
+                    st.write(f"**Lectura de marcador cerrado:** {pred['risk_note']}")
+                    if h2h_list:
+                        h2h_txt = " | ".join(
+                            [f"{it.get('date', '')}: {it['home']} {it['home_goals']}-{it['away_goals']} {it['away']}" for it in h2h_list]
+                        )
+                        st.write(f"**Últimos enfrentamientos directos reales ({len(h2h_list)}/5):** {h2h_txt}")
+                    else:
+                        st.write("**Últimos enfrentamientos directos reales:** 0 encontrados en las fuentes gratuitas consultadas para este cruce.")
+                    st.caption(
+                        f"Fuentes: {', '.join(sources_used)} | Partidos históricos en liga: {pred['hist_total']} "
+                        f"| Registros {h_name} (local): {pred['hg_count']} | {a_name} (visita): {pred['ag_count']}"
+                    )
+
+    with st.expander("➕ Agregar partido manual (Copas / Torneos)"):
+        with st.form("manual_cup_form", clear_on_submit=True):
+            m_comp = st.selectbox(
+                "Competición",
+                options=list(ALL_COMPETITIONS.keys()),
+                format_func=lambda c: ALL_COMPETITIONS[c][0],
+            )
+            col_h, col_a, col_t = st.columns([2, 2, 1])
+            m_home = col_h.text_input("Equipo local")
+            m_away = col_a.text_input("Equipo visitante")
+            m_time = col_t.text_input("Hora (HH:MM)", value="14:00")
+            submitted = st.form_submit_button("Añadir partido")
+            if submitted and m_home.strip() and m_away.strip():
+                st.session_state.custom_matches.append(
+                    build_manual_cup_match(m_comp, m_home.strip(), m_away.strip(), m_time, chosen_date.isoformat())
+                )
+                st.rerun()
+
+
+if __name__ == "__main__":
+    main()
