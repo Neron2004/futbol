@@ -149,6 +149,16 @@ st.markdown(
         color: #a3e635;
         font-weight: 700;
     }
+    .res-win {
+        color: #4ade80;
+        font-weight: 800;
+        margin-left: 4px;
+    }
+    .res-loss {
+        color: #f87171;
+        font-weight: 800;
+        margin-left: 4px;
+    }
     .mini-stats {
         display: flex;
         gap: 6px;
@@ -299,6 +309,33 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
         return dt_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except Exception:
         return f"{date_iso}T20:00:00Z"
+
+
+def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
+    """Evalúa si un mercado se cumplió dado el marcador final (hg, ag)."""
+    total_g = hg + ag
+    mkt = market_name.upper().strip()
+    if mkt == "1":
+        return hg > ag
+    if mkt == "2":
+        return ag > hg
+    if mkt == "1X":
+        return hg >= ag
+    if mkt == "X2":
+        return ag >= hg
+    if mkt == "12":
+        return hg != ag
+    if mkt == "MÁS 1.5":
+        return total_g > 1.5
+    if mkt == "MÁS 2.5":
+        return total_g > 2.5
+    if mkt == "MENOS 3.5":
+        return total_g < 3.5
+    if mkt == "BTTS SÍ":
+        return hg > 0 and ag > 0
+    if mkt == "BTTS NO":
+        return hg == 0 or ag == 0
+    return False
 
 
 def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
@@ -622,7 +659,6 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> list[dict]:
-    """Busca hasta los últimos 5 enfrentamientos reales entre home_team y away_team en datos cargados y TheSportsDB."""
     h2h_items: list[dict] = []
     seen_keys: set[str] = set()
 
@@ -662,7 +698,6 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame) -> l
                         "away_goals": int(row["away_goals"]),
                     })
 
-    # Consulta adicional real en TheSportsDB buscando eventos del equipo local
     if len(h2h_items) < 5 and th:
         try:
             r_s = requests.get(f"{THESPORTSDB_FREE_URL}/searchteams.php", params={"t": home_team}, timeout=6)
@@ -755,7 +790,6 @@ def analyze_match_poisson(
         lam_h = float(np.clip(h_att * a_def * avg_h, 0.35, 3.20))
         lam_a = float(np.clip(a_att * h_def * avg_a, 0.25, 2.80))
 
-    # Ajuste con enfrentamientos directos reales (H2H hasta 5 partidos)
     if h2h_list:
         h_pts = []
         a_pts = []
@@ -866,6 +900,15 @@ def analyze_match_poisson(
     fair_odds = best_pick["odds"]
     stars = 5 if prob >= 0.78 else 4 if prob >= 0.71 else 3 if prob >= 0.63 else 2
 
+    closeness = 1.0 - min(abs(lam_h - lam_a) / 2.2, 1.0)
+    cup_card_boost = 0.25 if is_cup else 0.0
+    exp_corners = float(
+        np.clip(6.8 + exp_total_goals * 0.85 + closeness * 0.75, 7.0, 12.2)
+    )
+    exp_cards = float(
+        np.clip(2.9 + closeness * 1.15 + (exp_total_goals - 2.3) * 0.22 + cup_card_boost, 2.4, 6.2)
+    )
+
     flat_idx = np.argsort(mat.ravel())[::-1][:3]
     top_scores = []
     for idx in flat_idx:
@@ -900,6 +943,8 @@ def analyze_match_poisson(
         "p_btts_no": p_btts_no,
         "p_home_scores": p_home_scores,
         "p_away_scores": p_away_scores,
+        "exp_corners": exp_corners,
+        "exp_cards": exp_cards,
         "top_scores": top_scores,
         "matrix": mat,
         "has_real_hist": has_real_hist,
@@ -1100,22 +1145,24 @@ def main() -> None:
                 status = m.get("status", "TIMED")
                 local_dt = parse_local_dt(m.get("utcDate", ""))
 
+                hg_val = 0
+                ag_val = 0
                 if status in ("IN_PLAY", "PAUSED"):
                     ft = m.get("score", {}).get("fullTime", {})
-                    hg = ft.get("home") if ft.get("home") is not None else 0
-                    ag = ft.get("away") if ft.get("away") is not None else 0
-                    time_html = f'<div class="match-time live">LIVE<br>{hg}-{ag}</div>'
+                    hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
+                    ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+                    time_html = f'<div class="match-time live">LIVE<br>{hg_val}-{ag_val}</div>'
                 elif status == "FINISHED":
                     ft = m.get("score", {}).get("fullTime", {})
-                    hg = ft.get("home") if ft.get("home") is not None else 0
-                    ag = ft.get("away") if ft.get("away") is not None else 0
-                    time_html = f'<div class="match-time">FT<br>{hg}-{ag}</div>'
+                    hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
+                    ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+                    time_html = f'<div class="match-time">FT<br>{hg_val}-{ag_val}</div>'
                 else:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
 
                 h2h_list = fetch_h2h_last_5(h_name, a_name, df_hist)
-                pred = analyze_match_poisson(df_hist, h_2h_list := h2h_list, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
+                pred = analyze_match_poisson(df_hist, h2h_list, h_name, a_name, is_cup=is_cup, risk_profile=risk_profile)
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
                 stars_html = f'<span class="stars-row">{stars_filled}<span class="stars-dim">{stars_empty}</span></span>'
@@ -1123,12 +1170,19 @@ def main() -> None:
                 h_img = f'<img class="team-crest" src="{html.escape(h_crest)}" alt="">' if h_crest else ""
                 a_img = f'<img class="team-crest" src="{html.escape(a_crest)}" alt="">' if a_crest else ""
 
+                is_finished = status == "FINISHED"
+                top1_hit = evaluate_market_hit(pred["market"], hg_val, ag_val) if is_finished else None
+                top1_badge = ""
+                if is_finished:
+                    top1_badge = '<span class="res-win">✔</span>' if top1_hit else '<span class="res-loss">✖</span>'
+
                 top3_lines_html = ""
                 for idx_p, pk in enumerate(pred["top_picks"], start=1):
                     r_cls = " rank1" if idx_p == 1 else ""
+                    badge_html = top1_badge if idx_p == 1 else ""
                     top3_lines_html += (
                         f'<div class="top3-line{r_cls}">'
-                        f'<span>#{idx_p} {html.escape(pk["market"])}</span>'
+                        f'<span>#{idx_p} {html.escape(pk["market"])}{badge_html}</span>'
                         f'<span>@{pk["odds"]:.2f} • {pk["prob"]*100:.0f}% prob</span>'
                         f'</div>'
                     )
@@ -1147,6 +1201,8 @@ def main() -> None:
                     f'<div class="top3-box">{top3_lines_html}</div>'
                     f'<div class="mini-stats">'
                     f'<span class="mini-pill">xG: {pred["exp_total_goals"]:.2f}</span>'
+                    f'<span class="mini-pill">Córners: {pred["exp_corners"]:.1f}</span>'
+                    f'<span class="mini-pill">Tarjetas: {pred["exp_cards"]:.1f}</span>'
                     f'<span class="mini-pill">H2H reales: {len(h2h_list)}/5</span>'
                     f'<span class="mini-pill">{html.escape(pred["consensus_label"])}</span>'
                     f'</div>'
@@ -1155,7 +1211,7 @@ def main() -> None:
                     f'<div class="match-right">'
                     f'{stars_html}'
                     f'<div class="pick-box">'
-                    f'<div class="pick-market">{html.escape(pred["market"])}</div>'
+                    f'<div class="pick-market">{html.escape(pred["market"])}{top1_badge}</div>'
                     f'<div class="pick-odds">@{pred["odds"]:.2f}</div>'
                     f'<div class="pick-prob">{pred["prob"]*100:.0f}% prob</div>'
                     f'</div>'
