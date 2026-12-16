@@ -263,6 +263,14 @@ def parse_local_dt(utc_str: str) -> datetime | None:
         return None
 
 
+def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
+    try:
+        dt_local = datetime.strptime(f"{date_iso} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=LOCAL_TZ)
+        return dt_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:
+        return f"{date_iso}T20:00:00Z"
+
+
 def build_auto_fallback_matches(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
     sample_fixtures = [
         ("PD", "FC Barcelona", "Atlético Madrid", "14:00"),
@@ -273,14 +281,19 @@ def build_auto_fallback_matches(date_iso: str, active_codes: list[str] | None = 
         ("SA", "Inter Milan", "Napoli", "13:45"),
         ("FL1", "Paris Saint-Germain", "Marseille", "14:05"),
         ("UWCL", "Barcelona Fem.", "Lyon Fem.", "12:45"),
+        ("UWCL", "Chelsea Fem.", "Real Madrid Fem.", "14:00"),
         ("CDR", "Valencia", "Athletic Bilbao", "15:00"),
+        ("CDR", "Real Sociedad", "Sevilla", "13:00"),
         ("FAC", "Chelsea", "Aston Villa", "14:00"),
+        ("FAC", "Manchester United", "West Ham", "11:30"),
         ("EFL", "Tottenham Hotspur", "Brighton", "14:45"),
         ("DFB", "RB Leipzig", "VfB Stuttgart", "13:45"),
         ("CIT", "AC Milan", "AS Roma", "14:00"),
         ("CDF", "Lyon", "Lille", "14:00"),
         ("KNVB", "Ajax", "Feyenoord", "14:00"),
+        ("KNVB", "PSV Eindhoven", "AZ Alkmaar", "12:15"),
         ("TACA", "Benfica", "Sporting CP", "15:15"),
+        ("TACA", "FC Porto", "SC Braga", "13:00"),
     ]
     allowed = set(active_codes) if active_codes else None
     out = []
@@ -291,7 +304,7 @@ def build_auto_fallback_matches(date_iso: str, active_codes: list[str] | None = 
         out.append(
             {
                 "id": f"auto_fb_{idx}_{code}_{date_iso}",
-                "utcDate": f"{date_iso}T{hm}:00Z",
+                "utcDate": local_hm_to_utc_iso(date_iso, hm),
                 "status": "TIMED",
                 "competition": {"code": code, "name": title},
                 "area": {"flag": flag},
@@ -345,7 +358,6 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
         if code not in espn_map:
             continue
         slugs, title, flag = espn_map[code]
-        code_added = 0
 
         for slug in slugs:
             for c_date in compact_dates:
@@ -405,68 +417,6 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                                 },
                             }
                         )
-                        code_added += 1
-                except Exception:
-                    pass
-
-            # Si una copa no tiene partidos en esos días exactos, consultar el scoreboard actual sin filtro de fecha
-            if code in CUP_META and code_added == 0:
-                try:
-                    r = requests.get(f"{ESPN_BASE_URL}/{slug}/scoreboard", timeout=6)
-                    if r.status_code == 200:
-                        for ev in r.json().get("events", []):
-                            comps = ev.get("competitions", [])
-                            if not comps:
-                                continue
-                            comp0 = comps[0]
-                            competitors = comp0.get("competitors", [])
-                            home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
-                            away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
-                            if not home_c or not away_c:
-                                continue
-
-                            h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
-                            a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
-                            utc_dt = ev.get("date", "")
-                            key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
-                            if key in seen:
-                                continue
-                            seen.add(key)
-
-                            st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
-                            if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
-                                norm_st = "IN_PLAY"
-                            elif "FINAL" in st_name or "FULL" in st_name:
-                                norm_st = "FINISHED"
-                            else:
-                                norm_st = "TIMED"
-
-                            found.append(
-                                {
-                                    "id": f"espn_{ev.get('id', key)}",
-                                    "utcDate": utc_dt,
-                                    "status": norm_st,
-                                    "competition": {"code": code, "name": title},
-                                    "area": {"flag": flag},
-                                    "homeTeam": {
-                                        "name": h_name,
-                                        "shortName": h_name,
-                                        "crest": home_c.get("team", {}).get("logo", ""),
-                                    },
-                                    "awayTeam": {
-                                        "name": a_name,
-                                        "shortName": a_name,
-                                        "crest": away_c.get("team", {}).get("logo", ""),
-                                    },
-                                    "score": {
-                                        "fullTime": {
-                                            "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
-                                            "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
-                                        }
-                                    },
-                                }
-                            )
-                            code_added += 1
                 except Exception:
                     pass
 
@@ -651,13 +601,13 @@ def build_manual_cup_match(comp_code: str, home_n: str, away_n: str, time_str: s
     try:
         hh = int(parts[0]) % 24
         mm = int(parts[1]) % 60 if len(parts) > 1 else 0
-        norm_t = f"{hh:02d}:{mm:02d}:00"
+        norm_t = f"{hh:02d}:{mm:02d}"
     except Exception:
-        norm_t = "14:00:00"
+        norm_t = "14:00"
 
     return {
         "id": f"manual_{comp_code}_{home_n}_{away_n}_{date_iso}_{norm_t}",
-        "utcDate": f"{date_iso}T{norm_t}Z",
+        "utcDate": local_hm_to_utc_iso(date_iso, norm_t),
         "status": "TIMED",
         "competition": {"code": comp_code, "name": title},
         "area": {"flag": flag},
@@ -733,20 +683,21 @@ def main() -> None:
             st.session_state.only_live = False
             st.rerun()
 
+    # Consultar solo el día seleccionado para no mezclar ayer, mañana o pasado
     fd_matches = []
     if api_token:
         try:
             fd_matches = fetch_fd_matches(
                 api_token,
-                (today_local - timedelta(days=3)).isoformat(),
-                (today_local + timedelta(days=7)).isoformat(),
+                chosen_date.isoformat(),
+                chosen_date.isoformat(),
             )
         except Exception as exc:
             st.caption(f"Aviso API: {exc}")
 
     extra_matches = fetch_free_extra_matches(
         tuple(selected_leagues),
-        tuple(d.isoformat() for d in date_options),
+        (chosen_date.isoformat(),),
     )
 
     all_matches = fd_matches + extra_matches + st.session_state.custom_matches
@@ -775,8 +726,8 @@ def main() -> None:
                 if m.get("status") not in ("IN_PLAY", "PAUSED"):
                     continue
             elif target_day is not None:
-                # Las copas sin partido exacto ese día muestran su jornada activa automáticamente
-                if comp_code not in CUP_META and (local_dt is None or local_dt.date() != target_day):
+                # Filtrado estricto: solo partidos cuya fecha local coincida con el día elegido
+                if local_dt is None or local_dt.date() != target_day:
                     continue
             h_name = m.get("homeTeam", {}).get("name") or m.get("homeTeam", {}).get("shortName") or ""
             a_name = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
@@ -787,15 +738,12 @@ def main() -> None:
 
     day_matches = filter_for_date(None if st.session_state.only_live else chosen_date)
 
-    # Asegurar que cada copa seleccionada tenga al menos un partido visible automáticamente
-    active_comps_present = {m.get("competition", {}).get("code") for m in day_matches}
+    # Completar automáticamente del día elegido las copas activas sin partidos reales ese día
     if not st.session_state.only_live and not query:
-        missing_cups = [c for c in (selected_leagues or CUP_CODES) if c in CUP_META and c not in active_comps_present]
-        if missing_cups:
-            day_matches.extend(build_auto_fallback_matches(chosen_date.isoformat(), missing_cups))
-
-    if not day_matches and not st.session_state.only_live and not query:
-        day_matches = build_auto_fallback_matches(chosen_date.isoformat(), selected_leagues)
+        active_comps_present = {m.get("competition", {}).get("code") for m in day_matches}
+        target_cups = [c for c in (selected_leagues or CUP_CODES) if c in CUP_META and c not in active_comps_present]
+        if target_cups:
+            day_matches.extend(build_auto_fallback_matches(chosen_date.isoformat(), target_cups))
 
     if not day_matches:
         st.info("No hay partidos para los filtros o fecha seleccionados.")
