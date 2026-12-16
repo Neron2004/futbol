@@ -12,7 +12,7 @@ from scipy.stats import poisson
 import streamlit as st
 
 st.set_page_config(
-    page_title="BULLET — Pronósticos Poisson & Transparencia",
+    page_title="BULLET — Pronósticos Poisson & Lectura IA",
     page_icon="⚽",
     layout="centered",
 )
@@ -64,6 +64,17 @@ st.markdown(
         margin-bottom: 10px;
         font-size: 12px;
         color: #ecfccb;
+    }
+    .ai-reading-box {
+        background: #12181c;
+        border: 1px solid #26333a;
+        border-left: 4px solid #38bdf8;
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin: 8px 0 10px 0;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #e2e8f0;
     }
     .league-header {
         display: flex;
@@ -1126,6 +1137,37 @@ def build_odds_comparison(market_name: str, prob: float, conservative_odds: floa
     return rows
 
 
+def build_ai_summary(
+    home_team: str,
+    away_team: str,
+    best_mkt: str,
+    prob: float,
+    ev_pct: float,
+    lam_h: float,
+    lam_a: float,
+    exp_total_goals: float,
+    h_form: str,
+    a_form: str,
+    h2h_count: int,
+    is_live: bool,
+    live_hg: int,
+    live_ag: int,
+) -> str:
+    fav_side = f"{home_team} (λ {lam_h:.2f})" if lam_h >= lam_a else f"{away_team} (λ {lam_a:.2f})"
+    pace_txt = "partido de ritmo alto y goles esperados" if exp_total_goals >= 2.60 else (
+        "cruce parejo con tendencia a marcador contenido" if exp_total_goals < 2.15 else "equilibrio moderado en goles"
+    )
+    ev_txt = f" con EV {ev_pct:+.1f}%" if ev_pct >= 0.03 else ""
+    h2h_txt = f" y {h2h_count}/5 duelos directos" if h2h_count > 0 else ""
+    prefix = f"En vivo ({live_hg}-{live_ag}), el modelo favorece {best_mkt} ({prob*100:.0f}%){ev_txt}" if is_live else (
+        f"El modelo prioriza {best_mkt} ({prob*100:.0f}%){ev_txt}"
+    )
+    return (
+        f"{prefix} sobre {home_team} vs {away_team}: mayor empuje en {fav_side}, {pace_txt}, "
+        f"forma reciente {h_form} vs {a_form}{h2h_txt}."
+    )
+
+
 def analyze_match_poisson(
     df: pd.DataFrame,
     h2h_list: list[dict],
@@ -1249,14 +1291,12 @@ def analyze_match_poisson(
         p_btts_yes = float(np.clip(p_home_scores * p_away_scores, 0.08, 0.90))
         p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.10, 0.92))
 
-    # Hándicaps diferenciados según ventaja real esperada del partido
     diff_mat = r[:, None] - r[None, :]
     p_hcap_h_minus1 = float(mat[diff_mat > 1].sum())
     p_hcap_a_minus1 = float(mat[diff_mat < -1].sum())
     p_hcap_h_plus15 = float(mat[diff_mat > -2].sum())
     p_hcap_a_plus15 = float(mat[diff_mat < 2].sum())
 
-    # Marcador exacto más probable
     flat_idx = np.argsort(mat.ravel())[::-1]
     best_gi, best_gj = divmod(int(flat_idx[0]), max_goals + 1)
     best_score_str = f"{best_gi}-{best_gj}"
@@ -1299,7 +1339,6 @@ def analyze_match_poisson(
         f"MARCADOR {best_score_str}": p_best_exact_score,
     }
 
-    # Incluir el hándicap más coherente según la inclinación del partido
     if (lam_h - lam_a) >= 0.55:
         raw_markets["HÁNDICAP -1 LOCAL"] = p_hcap_h_minus1
     elif (lam_a - lam_h) >= 0.55:
@@ -1316,7 +1355,6 @@ def analyze_match_poisson(
     for mkt_name, base_p in raw_markets.items():
         adj_p = logistic_consistency(base_p, mkt_name)
         fair_odds = 1.0 / max(adj_p, 0.04)
-        # Cuota de referencia realista diferenciada por probabilidad sin aplastar todo a @1.15
         ref_odds = round(max(1.12, fair_odds * 0.96), 2)
         ev_score = (adj_p * ref_odds) - 1.0
         composite_rank = (adj_p * prob_weight) + (max(ev_score, -0.15) * ev_weight)
@@ -1332,7 +1370,6 @@ def analyze_match_poisson(
 
     scored_picks.sort(key=lambda item: item["rank_score"], reverse=True)
 
-    # Seleccionar Top #3 evitando duplicar familias muy similares (ej. dos hándicaps iguales)
     top_picks: list[dict] = []
     used_families: set[str] = set()
     for pk in scored_picks:
@@ -1407,6 +1444,7 @@ def analyze_match_poisson(
         "market": best_mkt,
         "odds": fair_odds,
         "prob": prob,
+        "ev": best_pick["ev"],
         "stars": stars,
         "top_picks": top_picks,
         "lam_h": lam_h,
@@ -1567,7 +1605,7 @@ def main() -> None:
         search_team = st.text_input("Buscar equipo", placeholder="Ej. Castellón, Albacete, Feyenoord...")
 
     st.markdown(
-        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON + CALIBRACIÓN + LIVE • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
+        f'<div class="bullet-header"><div class="bullet-title">☰ &nbsp; BULLET</div><div class="bullet-badge-sub">POISSON + LECTURA IA + LIVE • {len(ALL_COMPETITIONS)} TORNEOS</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1730,6 +1768,22 @@ def main() -> None:
 
                 h_form, h_rest = compute_team_form_and_rest(df_hist, h_name, chosen_date.isoformat())
                 a_form, a_rest = compute_team_form_and_rest(df_hist, a_name, chosen_date.isoformat())
+                ai_summary = build_ai_summary(
+                    h_name,
+                    a_name,
+                    pred["market"],
+                    pred["prob"],
+                    pred["ev"] * 100.0,
+                    pred["lam_h"],
+                    pred["lam_a"],
+                    pred["exp_total_goals"],
+                    h_form,
+                    a_form,
+                    len(h2h_list),
+                    is_live_match,
+                    hg_val,
+                    ag_val,
+                )
 
                 stars_filled = "★" * pred["stars"]
                 stars_empty = "★" * (5 - pred["stars"])
@@ -1805,6 +1859,10 @@ def main() -> None:
                     st.rerun()
 
                 if st.session_state.active_match_label == match_key:
+                    st.markdown(
+                        f'<div class="ai-reading-box"><b>Lectura IA:</b> {html.escape(ai_summary)}</div>',
+                        unsafe_allow_html=True,
+                    )
                     c1, c2, c3 = st.columns(3)
                     c1.metric("Local (1)", f"{pred['p_home']*100:.1f}%")
                     c2.metric("Empate (X)", f"{pred['p_draw']*100:.1f}%")
