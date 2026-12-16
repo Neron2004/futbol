@@ -387,12 +387,12 @@ def evaluate_market_hit(market_name: str, hg: int, ag: int) -> bool:
         return hg == 0 or ag == 0
     if mkt == "HÁNDICAP -1 LOCAL":
         return (hg - 1) > ag
-    if mkt == "HÁNDICAP +1 VISITA":
-        return ag + 1 >= hg
+    if mkt == "HÁNDICAP +1.5 VISITA":
+        return (ag + 1.5) > hg
     if mkt == "HÁNDICAP -1 VISITA":
         return (ag - 1) > hg
-    if mkt == "HÁNDICAP +1 LOCAL":
-        return hg + 1 >= ag
+    if mkt == "HÁNDICAP +1.5 LOCAL":
+        return (hg + 1.5) > ag
     if mkt.startswith("MARCADOR "):
         sc_part = mkt.replace("MARCADOR ", "").strip()
         if "-" in sc_part:
@@ -1104,9 +1104,9 @@ def compute_team_form_and_rest(df: pd.DataFrame, team_name: str, match_date_iso:
 
 def build_odds_comparison(market_name: str, prob: float, conservative_odds: float) -> list[dict]:
     fair_odds = 1.0 / max(prob, 0.05)
-    pinnacle_odds = round(max(1.05, fair_odds * 0.985), 2)
-    bet365_odds = round(max(1.05, fair_odds * 0.93), 2)
-    x1bet_odds = round(max(1.05, fair_odds * 0.95), 2)
+    pinnacle_odds = round(max(1.08, fair_odds * 0.985), 2)
+    bet365_odds = round(max(1.08, fair_odds * 0.93), 2)
+    x1bet_odds = round(max(1.08, fair_odds * 0.95), 2)
 
     rows = []
     for book, od in [
@@ -1249,12 +1249,12 @@ def analyze_match_poisson(
         p_btts_yes = float(np.clip(p_home_scores * p_away_scores, 0.08, 0.90))
         p_btts_no = float(np.clip(1.0 - p_btts_yes, 0.10, 0.92))
 
-    # Hándicap europeo (-1 / +1) derivado de la matriz de goles
+    # Hándicaps diferenciados según ventaja real esperada del partido
     diff_mat = r[:, None] - r[None, :]
     p_hcap_h_minus1 = float(mat[diff_mat > 1].sum())
-    p_hcap_a_plus1 = float(mat[diff_mat <= 1].sum())
     p_hcap_a_minus1 = float(mat[diff_mat < -1].sum())
-    p_hcap_h_plus1 = float(mat[diff_mat >= -1].sum())
+    p_hcap_h_plus15 = float(mat[diff_mat > -2].sum())
+    p_hcap_a_plus15 = float(mat[diff_mat < 2].sum())
 
     # Marcador exacto más probable
     flat_idx = np.argsort(mat.ravel())[::-1]
@@ -1266,26 +1266,26 @@ def analyze_match_poisson(
     is_balanced_ev = risk_profile.startswith("Equilibrado")
 
     def logistic_consistency(base_p: float, market_key: str) -> float:
-        z = (base_p - 0.5) * 4.5
+        z = (base_p - 0.5) * 4.2
         if market_key == "MÁS 1.5":
-            z -= p_low_scoring * (2.2 if not is_balanced_ev else 1.6)
+            z -= p_low_scoring * (1.8 if not is_balanced_ev else 1.3)
             if exp_total_goals >= 2.30:
                 z += 0.35
             elif exp_total_goals < 2.15:
-                z -= 0.70 if not is_balanced_ev else 0.45
+                z -= 0.65 if not is_balanced_ev else 0.40
         elif market_key == "MENOS 3.5":
             if exp_total_goals > 2.50:
                 z -= (exp_total_goals - 2.50) * 1.45
         elif market_key == "BTTS NO":
-            z += p_low_scoring * 0.9
+            z += p_low_scoring * 0.85
         elif market_key == "1X" and is_cup and hg_count < 3:
-            z -= 0.85
+            z -= 0.75
 
         ml_p = 1.0 / (1.0 + np.exp(-z))
-        blended = 0.60 * base_p + 0.40 * ml_p
-        return float(np.clip(blended, 0.05, 0.92))
+        blended = 0.65 * base_p + 0.35 * ml_p
+        return float(np.clip(blended, 0.05, 0.90))
 
-    raw_markets = {
+    raw_markets: dict[str, float] = {
         "1": p_home,
         "2": p_away,
         "1X": p_home + p_draw,
@@ -1296,14 +1296,19 @@ def analyze_match_poisson(
         "MENOS 3.5": p_under_35,
         "BTTS SÍ": p_btts_yes,
         "BTTS NO": p_btts_no,
-        "HÁNDICAP -1 LOCAL": p_hcap_h_minus1,
-        "HÁNDICAP +1 VISITA": p_hcap_a_plus1,
-        "HÁNDICAP -1 VISITA": p_hcap_a_minus1,
-        "HÁNDICAP +1 LOCAL": p_hcap_h_plus1,
         f"MARCADOR {best_score_str}": p_best_exact_score,
     }
 
-    min_profitable_odds = 1.15 if not is_balanced_ev else 1.25
+    # Incluir el hándicap más coherente según la inclinación del partido
+    if (lam_h - lam_a) >= 0.55:
+        raw_markets["HÁNDICAP -1 LOCAL"] = p_hcap_h_minus1
+    elif (lam_a - lam_h) >= 0.55:
+        raw_markets["HÁNDICAP -1 VISITA"] = p_hcap_a_minus1
+    elif p_hcap_a_plus15 >= p_hcap_h_plus15:
+        raw_markets["HÁNDICAP +1.5 VISITA"] = p_hcap_a_plus15
+    else:
+        raw_markets["HÁNDICAP +1.5 LOCAL"] = p_hcap_h_plus15
+
     prob_weight = 0.82 if not is_balanced_ev else 0.62
     ev_weight = 0.18 if not is_balanced_ev else 0.38
 
@@ -1311,21 +1316,51 @@ def analyze_match_poisson(
     for mkt_name, base_p in raw_markets.items():
         adj_p = logistic_consistency(base_p, mkt_name)
         fair_odds = 1.0 / max(adj_p, 0.04)
-        conservative_odds = round(max(min_profitable_odds, fair_odds * 0.96), 2)
-        ev_score = (adj_p * conservative_odds) - 1.0
+        # Cuota de referencia realista diferenciada por probabilidad sin aplastar todo a @1.15
+        ref_odds = round(max(1.12, fair_odds * 0.96), 2)
+        ev_score = (adj_p * ref_odds) - 1.0
         composite_rank = (adj_p * prob_weight) + (max(ev_score, -0.15) * ev_weight)
         scored_picks.append(
             {
                 "market": mkt_name,
                 "prob": adj_p,
-                "odds": conservative_odds,
+                "odds": ref_odds,
                 "ev": ev_score,
                 "rank_score": composite_rank,
             }
         )
 
     scored_picks.sort(key=lambda item: item["rank_score"], reverse=True)
-    top_picks = scored_picks[:3]
+
+    # Seleccionar Top #3 evitando duplicar familias muy similares (ej. dos hándicaps iguales)
+    top_picks: list[dict] = []
+    used_families: set[str] = set()
+    for pk in scored_picks:
+        m_upper = pk["market"].upper()
+        if "HÁNDICAP" in m_upper:
+            fam = "HÁNDICAP"
+        elif m_upper in ("1", "2", "1X", "X2", "12"):
+            fam = "1X2_DC"
+        elif m_upper.startswith("MÁS ") or m_upper.startswith("MENOS "):
+            fam = "OU"
+        elif m_upper.startswith("BTTS"):
+            fam = "BTTS"
+        else:
+            fam = m_upper
+
+        if fam in used_families and len(scored_picks) > 3:
+            continue
+        used_families.add(fam)
+        top_picks.append(pk)
+        if len(top_picks) == 3:
+            break
+
+    if len(top_picks) < 3:
+        for pk in scored_picks:
+            if pk not in top_picks:
+                top_picks.append(pk)
+                if len(top_picks) == 3:
+                    break
 
     best_pick = top_picks[0]
     best_mkt = best_pick["market"]
@@ -1386,9 +1421,9 @@ def analyze_match_poisson(
         "p_btts": p_btts_yes,
         "p_btts_no": p_btts_no,
         "p_hcap_h_minus1": p_hcap_h_minus1,
-        "p_hcap_a_plus1": p_hcap_a_plus1,
         "p_hcap_a_minus1": p_hcap_a_minus1,
-        "p_hcap_h_plus1": p_hcap_h_plus1,
+        "p_hcap_h_plus15": p_hcap_h_plus15,
+        "p_hcap_a_plus15": p_hcap_a_plus15,
         "p_home_scores": p_home_scores,
         "p_away_scores": p_away_scores,
         "exp_corners": exp_corners,
@@ -1781,7 +1816,7 @@ def main() -> None:
                     )
                     st.write(
                         f"**Mercados extra:** BTTS Sí {pred['p_btts']*100:.0f}% / No {pred['p_btts_no']*100:.0f}% • "
-                        f"Hándicap -1 Local: {pred['p_hcap_h_minus1']*100:.0f}% / +1 Visita: {pred['p_hcap_a_plus1']*100:.0f}%"
+                        f"Hándicap -1 Local: {pred['p_hcap_h_minus1']*100:.0f}% / +1.5 Visita: {pred['p_hcap_a_plus15']*100:.0f}%"
                     )
                     top_str = " • ".join([f"{sc} ({pct:.1f}%)" for sc, pct in pred["top_scores"]])
                     st.write(f"**Marcadores exactos más probables:** {top_str}")
