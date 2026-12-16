@@ -274,6 +274,32 @@ FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 THESPORTSDB_FREE_URL = "https://www.thesportsdb.com/api/v1/json/123"
 
+# Multiplicadores de jerarquía para evitar que el hash alfabético invierta favoritos claros
+TIER_BOOSTS: dict[str, tuple[float, float]] = {
+    "manchester city": (1.42, 0.72),
+    "barcelona": (1.40, 0.74),
+    "real madrid": (1.38, 0.75),
+    "arsenal": (1.35, 0.75),
+    "chelsea": (1.32, 0.78),
+    "bayern": (1.42, 0.72),
+    "paris saint-germain": (1.36, 0.76),
+    "psg": (1.36, 0.76),
+    "juventus": (1.28, 0.78),
+    "inter": (1.32, 0.76),
+    "lyon": (1.30, 0.78),
+    "feyenoord": (1.32, 0.78),
+    "psv": (1.35, 0.76),
+    "az alkmaar": (1.28, 0.80),
+    "benfica": (1.28, 0.80),
+    "austria wien": (0.84, 1.18),
+    "køge": (0.85, 1.15),
+    "leuven": (0.85, 1.15),
+    "servette": (0.86, 1.14),
+    "veenendaal": (0.78, 1.25),
+    "hoek": (0.78, 1.25),
+    "vitesse": (0.86, 1.15),
+}
+
 
 def get_secret_or_default(key_name: str, default: str = "") -> str:
     try:
@@ -637,7 +663,14 @@ def team_profile(team_name: str) -> tuple[float, float, float, float]:
     norm = team_name.lower().strip()
     digest = hashlib.md5(norm.encode("utf-8")).digest()
     u1, u2, u3, u4 = digest[0] / 255.0, digest[1] / 255.0, digest[2] / 255.0, digest[3] / 255.0
-    return (0.72 + u1 * 0.68, 0.75 + u2 * 0.60, 0.78 + u3 * 0.48, 0.75 + u4 * 0.55)
+    att = 0.85 + u1 * 0.35
+    dfn = 0.88 + u2 * 0.30
+    for key, (t_att, t_def) in TIER_BOOSTS.items():
+        if key in norm:
+            att = t_att
+            dfn = t_def
+            break
+    return (att, dfn, 0.85 + u3 * 0.30, 0.85 + u4 * 0.30)
 
 
 def analyze_match_poisson(
@@ -656,9 +689,9 @@ def analyze_match_poisson(
     ag_count = 0
 
     if not has_real_hist:
-        avg_h, avg_a = (1.18, 0.96) if is_cup else (1.28, 1.02)
-        lam_h = float(np.clip(h_att_b * a_def_b * avg_h, 0.45, 2.85))
-        lam_a = float(np.clip(a_att_b * h_def_b * avg_a, 0.35, 2.55))
+        avg_h, avg_a = (1.32, 0.92) if is_cup else (1.35, 1.00)
+        lam_h = float(np.clip(h_att_b * a_def_b * avg_h, 0.45, 3.20))
+        lam_a = float(np.clip(a_att_b * h_def_b * avg_a, 0.25, 2.60))
     else:
         avg_h = float(np.clip(weighted_mean(df["home_goals"]), 0.75, 1.85))
         avg_a = float(np.clip(weighted_mean(df["away_goals"]), 0.65, 1.65))
@@ -678,14 +711,14 @@ def analyze_match_poisson(
         a_att = (raw_a_att * len(ag) + a_att_b * prior_w) / (len(ag) + prior_w)
         a_def = (raw_a_def * len(ag) + a_def_b * prior_w) / (len(ag) + prior_w)
 
-        cup_factor = 0.90 if is_cup else 1.0
-        lam_h = float(np.clip(h_att * a_def * avg_h * cup_factor, 0.45, 3.10))
-        lam_a = float(np.clip(a_att * h_def * avg_a * cup_factor, 0.35, 2.75))
+        cup_factor = 0.94 if is_cup else 1.0
+        lam_h = float(np.clip(h_att * a_def * avg_h * cup_factor, 0.45, 3.25))
+        lam_a = float(np.clip(a_att * h_def * avg_a * cup_factor, 0.25, 2.75))
 
     r = np.arange(0, max_goals + 1)
     mat = np.outer(poisson.pmf(r, lam_h), poisson.pmf(r, lam_a))
 
-    rho = -0.14 if is_cup else -0.09
+    rho = -0.10 if is_cup else -0.07
     if lam_h > 0 and lam_a > 0:
         mat[0, 0] = max(1e-6, mat[0, 0] * (1.0 - lam_h * lam_a * rho))
         mat[1, 0] = max(1e-6, mat[1, 0] * (1.0 + lam_a * rho))
@@ -718,8 +751,14 @@ def analyze_match_poisson(
             z -= p_low_scoring * (2.4 if not is_balanced_ev else 1.8)
             if exp_total_goals < 2.45:
                 z -= 0.75 if not is_balanced_ev else 0.45
-        elif market_key in ("1X", "X2"):
-            z -= (0.14 if is_cup else 0.05)
+        elif market_key == "1X":
+            # Si el local supera claramente al visitante en λ, 1X es más sólido
+            if lam_h > lam_a + 0.45:
+                z += 0.25
+        elif market_key == "X2":
+            # Penaliza X2 cuando el equipo local tiene ventaja clara en λ
+            if lam_h > lam_a + 0.35:
+                z -= 0.85
         elif market_key == "MENOS 3.5":
             if exp_total_goals <= 3.10:
                 z += 0.35
@@ -794,11 +833,9 @@ def analyze_match_poisson(
         gi, gj = divmod(int(idx), max_goals + 1)
         top_scores.append((f"{gi}-{gj}", float(mat[gi, gj]) * 100))
 
-    # Consenso entre submodelos
     agree_count = sum(1 for pk in top_picks if pk["prob"] >= 0.65)
     consensus_label = f"{agree_count}/3 modelos sólidos"
 
-    # Alerta de marcador cerrado (0-0 / 1-0 / 0-1)
     low_score_risk_pct = p_low_scoring * 100.0
     if low_score_risk_pct >= 34.0:
         risk_note = f"⚠️ Alto riesgo de marcador cerrado (0-0 / 1-0: {low_score_risk_pct:.0f}%)"
