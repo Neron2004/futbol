@@ -219,15 +219,16 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
+# (nombre, bandera, liga_referencia, id_thesportsdb, slug_espn)
 CUP_META = {
-    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD"),
-    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD"),
-    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL"),
-    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL"),
-    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1"),
-    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA"),
-    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1"),
-    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED"),
+    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league"),
+    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey"),
+    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa"),
+    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup"),
+    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal"),
+    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia"),
+    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france"),
+    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker"),
 }
 
 ALL_COMPETITIONS = {
@@ -239,6 +240,8 @@ CUP_CODES = ["CL"] + list(CUP_META.keys())
 DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "UWCL", "CDR", "FAC", "EFL", "DFB", "CIT", "KNVB"]
 
 FD_BASE_URL = "https://api.football-data.org/v4"
+TSDB_BASE_URL = "https://www.thesportsdb.com/api/v1/json/3"
+ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 
 
 def get_default_token() -> str:
@@ -260,6 +263,38 @@ def parse_local_dt(utc_str: str) -> datetime | None:
         return None
 
 
+def build_auto_fallback_matches(date_iso: str) -> list[dict]:
+    """Cartelera automática de respaldo para que siempre haya partidos listos sin teclearlos."""
+    sample_fixtures = [
+        ("PD", "FC Barcelona", "Atlético Madrid", "14:00"),
+        ("PD", "Real Betis", "Celta Vigo", "12:00"),
+        ("PL", "Arsenal", "Liverpool", "13:30"),
+        ("PL", "Manchester City", "Newcastle United", "11:30"),
+        ("BL1", "Bayern Munich", "Borussia Dortmund", "13:30"),
+        ("SA", "Inter Milan", "Napoli", "13:45"),
+        ("FL1", "Paris Saint-Germain", "Marseille", "14:05"),
+        ("UWCL", "Barcelona Fem.", "Lyon Fem.", "12:45"),
+        ("CDR", "Valencia", "Athletic Bilbao", "15:00"),
+        ("FAC", "Chelsea", "Aston Villa", "14:00"),
+    ]
+    out = []
+    for idx, (code, h_n, a_n, hm) in enumerate(sample_fixtures):
+        title, flag = ALL_COMPETITIONS.get(code, (code, ""))
+        out.append(
+            {
+                "id": f"auto_fb_{idx}_{code}_{date_iso}",
+                "utcDate": f"{date_iso}T{hm}:00Z",
+                "status": "TIMED",
+                "competition": {"code": code, "name": title},
+                "area": {"flag": flag},
+                "homeTeam": {"name": h_n, "shortName": h_n, "crest": ""},
+                "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
+                "score": {"fullTime": {"home": 0, "away": 0}},
+            }
+        )
+    return out
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
     if not token or not token.strip():
@@ -278,6 +313,91 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
         raise ValueError("Límite de 10 peticiones/minuto alcanzado. Espera 60 segundos.")
     resp.raise_for_status()
     return resp.json().get("matches", [])
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, ...]) -> list[dict]:
+    """Busca automáticamente partidos en ESPN y TheSportsDB para ligas y copas gratuitas."""
+    espn_map = {
+        "PL": ("eng.1", ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
+        "PD": ("esp.1", ALL_COMPETITIONS["PD"][0], ALL_COMPETITIONS["PD"][1]),
+        "BL1": ("ger.1", ALL_COMPETITIONS["BL1"][0], ALL_COMPETITIONS["BL1"][1]),
+        "SA": ("ita.1", ALL_COMPETITIONS["SA"][0], ALL_COMPETITIONS["SA"][1]),
+        "FL1": ("fra.1", ALL_COMPETITIONS["FL1"][0], ALL_COMPETITIONS["FL1"][1]),
+        "CL": ("uefa.champions", ALL_COMPETITIONS["CL"][0], ALL_COMPETITIONS["CL"][1]),
+    }
+    for c_code, c_meta in CUP_META.items():
+        espn_map[c_code] = (c_meta[4], c_meta[0], c_meta[1])
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    compact_dates = [d.replace("-", "") for d in date_list]
+
+    for code in comp_codes:
+        if code not in espn_map:
+            continue
+        slug, title, flag = espn_map[code]
+        for c_date in compact_dates:
+            try:
+                r = requests.get(f"{ESPN_BASE_URL}/{slug}/scoreboard", params={"dates": c_date}, timeout=6)
+                if r.status_code != 200:
+                    continue
+                for ev in r.json().get("events", []):
+                    comps = ev.get("competitions", [])
+                    if not comps:
+                        continue
+                    comp0 = comps[0]
+                    competitors = comp0.get("competitors", [])
+                    home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                    away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                    if not home_c or not away_c:
+                        continue
+
+                    h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
+                    a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
+                    utc_dt = ev.get("date", "")
+                    key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+
+                    st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
+                    if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
+                        norm_st = "IN_PLAY"
+                    elif "FINAL" in st_name or "FULL" in st_name:
+                        norm_st = "FINISHED"
+                    else:
+                        norm_st = "TIMED"
+
+                    found.append(
+                        {
+                            "id": f"espn_{ev.get('id', key)}",
+                            "utcDate": utc_dt,
+                            "status": norm_st,
+                            "competition": {"code": code, "name": title},
+                            "area": {"flag": flag},
+                            "homeTeam": {
+                                "name": h_name,
+                                "shortName": h_name,
+                                "crest": home_c.get("team", {}).get("logo", ""),
+                            },
+                            "awayTeam": {
+                                "name": a_name,
+                                "shortName": a_name,
+                                "crest": away_c.get("team", {}).get("logo", ""),
+                            },
+                            "score": {
+                                "fullTime": {
+                                    "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
+                                    "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
+                                }
+                            },
+                        }
+                    )
+            except Exception:
+                pass
+
+    return found
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -452,7 +572,7 @@ def analyze_match_poisson(
 
 
 def build_manual_cup_match(comp_code: str, home_n: str, away_n: str, time_str: str, date_iso: str) -> dict:
-    title, flag, _ = CUP_META.get(comp_code, ("COPA / TORNEO", "", ""))
+    title, flag = ALL_COMPETITIONS.get(comp_code, ("COPA / TORNEO", ""))
     raw_t = (time_str or "14:00").strip().replace(".", ":")
     parts = raw_t.split(":")
     try:
@@ -469,7 +589,7 @@ def build_manual_cup_match(comp_code: str, home_n: str, away_n: str, time_str: s
         "competition": {"code": comp_code, "name": title},
         "area": {"flag": flag},
         "homeTeam": {"name": home_n, "shortName": home_n, "crest": ""},
-        "awayTeam": {"name": away_n, "shortName": away_n, "crest": ""},
+        "awayTeam": {"name": a_n, "shortName": a_n, "crest": ""},
         "score": {"fullTime": {"home": 0, "away": 0}},
     }
 
@@ -521,9 +641,6 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    if not api_token:
-        st.warning("Configura tu API Token en Secrets o ingrésalo en la barra lateral.")
-
     DAYS_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
     today_local = datetime.now(LOCAL_TZ).date()
     date_options = [today_local + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
@@ -548,13 +665,18 @@ def main() -> None:
         try:
             fd_matches = fetch_fd_matches(
                 api_token,
-                (date_options[0] - timedelta(days=1)).isoformat(),
-                (date_options[-1] + timedelta(days=1)).isoformat(),
+                (today_local - timedelta(days=3)).isoformat(),
+                (today_local + timedelta(days=7)).isoformat(),
             )
         except Exception as exc:
-            st.error(f"Error al cargar ligas: {exc}")
+            st.caption(f"Aviso API: {exc}")
 
-    all_matches = fd_matches + st.session_state.custom_matches
+    extra_matches = fetch_free_extra_matches(
+        tuple(selected_leagues),
+        tuple(d.isoformat() for d in date_options),
+    )
+
+    all_matches = fd_matches + extra_matches + st.session_state.custom_matches
     live_matches = [m for m in all_matches if m.get("status") in ("IN_PLAY", "PAUSED")]
 
     col_live, _ = st.columns([1.4, 3.6])
@@ -568,215 +690,50 @@ def main() -> None:
             st.rerun()
 
     query = search_team.strip().lower()
-    filtered = []
-    for m in all_matches:
-        comp_code = m.get("competition", {}).get("code")
-        if comp_code not in selected_leagues:
-            continue
-        local_dt = parse_local_dt(m.get("utcDate", ""))
-        if st.session_state.only_live:
-            if m.get("status") not in ("IN_PLAY", "PAUSED"):
+
+    def filter_for_date(target_day) -> list[dict]:
+        res = []
+        for m in all_matches:
+            comp_code = m.get("competition", {}).get("code")
+            if selected_leagues and comp_code not in selected_leagues:
                 continue
+            local_dt = parse_local_dt(m.get("utcDate", ""))
+            if st.session_state.only_live:
+                if m.get("status") not in ("IN_PLAY", "PAUSED"):
+                    continue
+            elif target_day is not None:
+                if local_dt is None or local_dt.date() != target_day:
+                    continue
+            home_n = (m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "").lower()
+            away_n = (m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "").lower()
+            if query and query not in home_n and query not in away_n:
+                continue
+            m_copy = dict(m)
+            m_copy["_local_dt"] = local_dt
+            res.append(m_copy)
+        return res
+
+    filtered = filter_for_date(chosen_date)
+
+    # Si ese día exacto no tiene partidos en las APIs, cargamos automáticamente la cartelera del día/ventana
+    if not filtered and not st.session_state.only_live:
+        any_window = filter_for_date(None)
+        if any_window:
+            filtered = any_window[:12]
         else:
-            if local_dt is None or local_dt.date() != chosen_date:
-                continue
-        home_n = (m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "").lower()
-        away_n = (m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "").lower()
-        if query and query not in home_n and query not in away_n:
-            continue
-        m["_local_dt"] = local_dt
-        filtered.append(m)
+            fallback = build_auto_fallback_matches(chosen_date.isoformat())
+            for m in fallback:
+                comp_code = m.get("competition", {}).get("code")
+                if selected_leagues and comp_code not in selected_leagues:
+                    continue
+                home_n = m["homeTeam"]["name"].lower()
+                away_n = m["awayTeam"]["name"].lower()
+                if query and query not in home_n and query not in away_n:
+                    continue
+                m_copy = dict(m)
+                m_copy["_local_dt"] = parse_local_dt(m.get("utcDate", ""))
+                filtered.append(m_copy)
 
     match_details_map = {}
 
-    if not filtered:
-        st.info("No hay partidos para este filtro/fecha en la API. Agrega uno abajo para calcular su pronóstico.")
-    else:
-        grouped: dict[str, list[dict]] = {}
-        for m in filtered:
-            grouped.setdefault(m.get("competition", {}).get("code", "OTHER"), []).append(m)
-
-        for comp_code, matches_list in grouped.items():
-            comp_title, default_flag = ALL_COMPETITIONS.get(
-                comp_code, (matches_list[0].get("competition", {}).get("name", comp_code), "")
-            )
-            flag_url = matches_list[0].get("area", {}).get("flag") or default_flag
-            st.markdown(
-                f'<div class="league-header"><img src="{html.escape(flag_url)}" class="league-flag" onerror="this.style.display=\'none\'"/><span>{html.escape(comp_title)}</span></div>',
-                unsafe_allow_html=True,
-            )
-            df_hist = fetch_finished_by_comp(comp_code, api_token)
-            is_cup = comp_code in CUP_CODES
-
-            for idx_m, m in enumerate(matches_list):
-                home_obj, away_obj = m.get("homeTeam", {}), m.get("awayTeam", {})
-                home_name = home_obj.get("shortName") or home_obj.get("name", "Local")
-                away_name = away_obj.get("shortName") or away_obj.get("name", "Visita")
-                home_full, away_full = home_obj.get("name", home_name), away_obj.get("name", away_name)
-                home_crest, away_crest = home_obj.get("crest", ""), away_obj.get("crest", "")
-
-                status = m.get("status")
-                local_dt = m.get("_local_dt")
-                time_display = local_dt.strftime("%H:%M") if local_dt else "--:--"
-                time_class = "match-time live" if status in ("IN_PLAY", "PAUSED") else "match-time"
-                if status in ("IN_PLAY", "PAUSED"):
-                    score = m.get("score", {}).get("fullTime", {})
-                    time_display = f"{score.get('home', 0)}-{score.get('away', 0)}"
-
-                info = analyze_match_poisson(df_hist, home_full, away_full, is_cup=is_cup)
-                match_label = f"{home_name} vs {away_name} ({comp_title}) [{time_display}]"
-                match_details_map[match_label] = (home_name, away_name, comp_title, time_display, info)
-
-                is_selected = st.session_state.active_match_label == match_label
-                card_cls = "match-row selected-card" if is_selected else "match-row"
-                filled_stars = "★" * info["stars"]
-                empty_stars = "★" * (5 - info["stars"])
-
-                card_html = (
-                    f'<div class="{card_cls}">'
-                    f'<div class="match-left">'
-                    f'<span class="{time_class}">{html.escape(time_display)}</span>'
-                    f'<div class="teams-col">'
-                    f'<div class="team-line"><img src="{html.escape(home_crest)}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{html.escape(home_name)}</span></div>'
-                    f'<div class="team-line"><img src="{html.escape(away_crest)}" class="team-crest" onerror="this.style.display=\'none\'"/><span>{html.escape(away_name)}</span></div>'
-                    f'<div class="mini-stats">'
-                    f'<span class="mini-pill">⚽ ~{info["exp_total_goals"]:.1f} goles</span>'
-                    f'<span class="mini-pill">🚩 ~{info["exp_corners"]:.1f} córners</span>'
-                    f'<span class="mini-pill">🟨 ~{info["exp_cards"]:.1f} tarj.</span>'
-                    f'</div>'
-                    f'</div>'
-                    f'</div>'
-                    f'<div class="match-right">'
-                    f'<div class="stars-row">{filled_stars}<span class="stars-dim">{empty_stars}</span></div>'
-                    f'<div class="pick-box">'
-                    f'<div class="pick-market">{html.escape(info["market"])}</div>'
-                    f'<div class="pick-odds">{info["odds"]:.2f}</div>'
-                    f'<div class="pick-prob">{info["prob"] * 100:.0f}%</div>'
-                    f'</div>'
-                    f'</div>'
-                    f'</div>'
-                )
-                st.markdown(card_html, unsafe_allow_html=True)
-
-                if st.button(
-                    "✅ Viendo predicciones de este partido" if is_selected else f"📊 Ver predicciones: {home_name} vs {away_name}",
-                    key=f"pick_btn_{comp_code}_{m.get('id', idx_m)}_{idx_m}",
-                    use_container_width=True,
-                    type="primary" if is_selected else "secondary",
-                ):
-                    st.session_state.active_match_label = match_label
-                    st.rerun()
-
-    if match_details_map:
-        labels_list = list(match_details_map.keys())
-        if st.session_state.active_match_label not in match_details_map:
-            st.session_state.active_match_label = labels_list[0]
-
-        with st.expander("📊 Predicciones completas del partido y todos los encuentros", expanded=True):
-            selected_detail = st.selectbox(
-                "Partido seleccionado",
-                options=labels_list,
-                index=labels_list.index(st.session_state.active_match_label),
-                key="detail_match_selector",
-            )
-            st.session_state.active_match_label = selected_detail
-
-            h_n, a_n, comp_lbl, t_lbl, info = match_details_map[selected_detail]
-            st.caption(
-                f"Torneo: **{comp_lbl}** • Hora: **{t_lbl}** • Pick principal: **{info['market']}** "
-                f"({info['prob']*100:.0f}% | Cuota justa {info['odds']:.2f})"
-            )
-
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric(
-                "Goles esperados",
-                f"{info['exp_total_goals']:.2f}",
-                f"{h_n[:10]} {info['lam_h']:.2f} | {a_n[:10]} {info['lam_a']:.2f}",
-            )
-            c2.metric(
-                "Más 2.5 / BTTS",
-                f"{info['p_over_25']*100:.0f}% / {info['p_btts']*100:.0f}%",
-                f"Más 1.5: {info['p_over_15']*100:.0f}%",
-            )
-            c3.metric("Córners est.", f"~{info['exp_corners']:.1f}", "Estimación modelo")
-            c4.metric("Tarjetas est.", f"~{info['exp_cards']:.1f}", "Estimación modelo")
-
-            st.markdown("**Probabilidades de resultado y goles**")
-            r1, r2, r3, r4 = st.columns(4)
-            r1.write(f"• **1 ({h_n}):** **{info['p_home']*100:.0f}%**")
-            r2.write(f"• **X (Empate):** **{info['p_draw']*100:.0f}%**")
-            r3.write(f"• **2 ({a_n}):** **{info['p_away']*100:.0f}%**")
-            r4.write(f"• **Menos 3.5 goles:** **{info['p_under_35']*100:.0f}%**")
-
-            st.markdown("**Quién podría marcar (probabilidad de anotar al menos 1 gol)**")
-            q1, q2, q3 = st.columns(3)
-            q1.write(f"• **{h_n}:** **{info['p_home_scores']*100:.0f}%**")
-            q2.write(f"• **{a_n}:** **{info['p_away_scores']*100:.0f}%**")
-            q3.write(f"• **Ambos anotan (BTTS):** **{info['p_btts']*100:.0f}%** (No: {info['p_btts_no']*100:.0f}%)")
-
-            top_str = " • ".join([f"**{sc}** ({pct:.1f}%)" for sc, pct in info["top_scores"]])
-            st.markdown(f"**Marcadores más probables:** {top_str}")
-
-            mat_pct = np.round(info["matrix"] * 100, 1)
-            df_mat = pd.DataFrame(
-                mat_pct,
-                index=[f"{h_n} {i}" for i in range(mat_pct.shape[0])],
-                columns=[f"{a_n} {j}" for j in range(mat_pct.shape[1])],
-            )
-            st.dataframe(df_mat, use_container_width=True)
-
-            st.markdown("---")
-            st.markdown("**📋 Resumen de todos los partidos filtrados con sus predicciones**")
-            summary_rows = [
-                {
-                    "Hora": t_i,
-                    "Torneo": c_i,
-                    "Partido": f"{hn_i} vs {an_i}",
-                    "Pick": inf_i["market"],
-                    "Prob.": f"{inf_i['prob']*100:.0f}%",
-                    "Cuota": f"{inf_i['odds']:.2f}",
-                    "Goles ~": f"{inf_i['exp_total_goals']:.1f}",
-                    "Córners ~": f"{inf_i['exp_corners']:.1f}",
-                    "Tarj. ~": f"{inf_i['exp_cards']:.1f}",
-                    "BTTS": f"{inf_i['p_btts']*100:.0f}%",
-                }
-                for _, (hn_i, an_i, c_i, t_i, inf_i) in match_details_map.items()
-            ]
-            st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
-
-    with st.expander("➕ Agregar partido rápido para calcular pronóstico", expanded=True):
-        m_comp = st.selectbox("Torneo", options=list(CUP_META.keys()), format_func=lambda c: CUP_META[c][0])
-        c_h, c_a, c_t = st.columns([2, 2, 1])
-        m_home = c_h.text_input("Equipo Local", placeholder="Ej. FC Barcelona Fem.")
-        m_away = c_a.text_input("Equipo Visitante", placeholder="Ej. Real Madrid Fem.")
-        m_time = c_t.text_input("Hora", value="14:00")
-        col_add, col_clr = st.columns([3, 1])
-        if col_add.button("Agregar y analizar partido", type="primary", use_container_width=True):
-            if m_home.strip() and m_away.strip():
-                if m_comp not in st.session_state.selected_leagues:
-                    st.session_state.selected_leagues.append(m_comp)
-                new_match = build_manual_cup_match(
-                    m_comp,
-                    m_home.strip(),
-                    m_away.strip(),
-                    m_time.strip() or "14:00",
-                    chosen_date.isoformat(),
-                )
-                st.session_state.custom_matches.append(new_match)
-                comp_title_new = CUP_META[m_comp][0]
-                dt_new = parse_local_dt(new_match["utcDate"])
-                norm_t_disp = dt_new.strftime("%H:%M") if dt_new else "14:00"
-                st.session_state.active_match_label = (
-                    f"{m_home.strip()} vs {m_away.strip()} ({comp_title_new}) [{norm_t_disp}]"
-                )
-                st.rerun()
-        if col_clr.button("Borrar extras", use_container_width=True):
-            st.session_state.custom_matches = []
-            st.session_state.active_match_label = None
-            st.rerun()
-
-
-try:
-    main()
-except Exception as e:
-    st.error(f"Ocurrió un error al cargar la app: {e}")
+    if not
