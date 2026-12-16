@@ -449,7 +449,7 @@ def build_dated_cup_fixtures(date_iso: str, active_codes: list[str] | None = Non
     return out
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
     if not token or not token.strip():
         return []
@@ -469,7 +469,7 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
     return resp.json().get("matches", [])
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
     out: list[dict] = []
     try:
@@ -529,7 +529,7 @@ def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
             ag_raw = ev.get("intAwayScore")
             has_score = str(hg_raw).isdigit() and str(ag_raw).isdigit()
             status_str = (ev.get("strStatus") or "").upper()
-            if "FT" in status_str or "FINISHED" in status_str:
+            if any(k in status_str for k in ("FT", "FINISHED", "AET", "PEN")):
                 norm_st = "FINISHED"
             elif has_score and status_str not in ("", "NS", "NOT STARTED"):
                 norm_st = "IN_PLAY"
@@ -558,7 +558,7 @@ def fetch_thesportsdb_day_matches(date_iso: str) -> list[dict]:
     return out
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, ...]) -> list[dict]:
     espn_map: dict[str, tuple[list[str], str, str]] = {
         "PL": (["eng.1"], ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
@@ -625,10 +625,10 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
                         if "POSTPONED" in st_name or "CANCELLED" in st_name or "CANCELED" in st_name:
                             continue
-                        if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
-                            norm_st = "IN_PLAY"
-                        elif "FINAL" in st_name or "FULL" in st_name:
+                        if any(k in st_name for k in ("FINAL", "FULL")):
                             norm_st = "FINISHED"
+                        elif any(k in st_name for k in ("IN_PROGRESS", "HALFTIME")):
+                            norm_st = "IN_PLAY"
                         else:
                             norm_st = "TIMED"
 
@@ -1150,7 +1150,8 @@ def main() -> None:
     )
 
     DAYS_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
-    today_local = datetime.now(LOCAL_TZ).date()
+    now_local = datetime.now(LOCAL_TZ)
+    today_local = now_local.date()
     date_options = [today_local + timedelta(days=offset) for offset in (-1, 0, 1, 2, 3)]
     chosen_date = date_options[st.session_state.selected_day_idx]
 
@@ -1257,21 +1258,21 @@ def main() -> None:
                 a_name = m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "Visita"
                 h_crest = m.get("homeTeam", {}).get("crest") or ""
                 a_crest = m.get("awayTeam", {}).get("crest") or ""
-                status = m.get("status", "TIMED")
+                status = str(m.get("status") or "TIMED").upper()
                 local_dt = parse_local_dt(m.get("utcDate", ""))
 
-                hg_val = 0
-                ag_val = 0
-                if status in ("IN_PLAY", "PAUSED"):
-                    ft = m.get("score", {}).get("fullTime", {})
-                    hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
-                    ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
-                    time_html = f'<div class="match-time live">LIVE<br>{hg_val}-{ag_val}</div>'
-                elif status == "FINISHED":
-                    ft = m.get("score", {}).get("fullTime", {})
-                    hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
-                    ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+                ft = m.get("score", {}).get("fullTime", {})
+                hg_val = int(ft.get("home") if ft.get("home") is not None else 0)
+                ag_val = int(ft.get("away") if ft.get("away") is not None else 0)
+
+                elapsed_min = ((now_local - local_dt).total_seconds() / 60.0) if local_dt is not None else 0.0
+                explicit_finished = any(k in status for k in ("FINISHED", "FT", "FINAL", "AWARDED"))
+                is_finished = explicit_finished or (elapsed_min >= 1.0 and (hg_val + ag_val) > 0 and status not in ("TIMED", "SCHEDULED"))
+
+                if is_finished:
                     time_html = f'<div class="match-time">FT<br>{hg_val}-{ag_val}</div>'
+                elif status in ("IN_PLAY", "PAUSED"):
+                    time_html = f'<div class="match-time live">LIVE<br>{hg_val}-{ag_val}</div>'
                 else:
                     hora_txt = local_dt.strftime("%H:%M") if local_dt else "--:--"
                     time_html = f'<div class="match-time">{hora_txt}</div>'
@@ -1285,7 +1286,6 @@ def main() -> None:
                 h_img = f'<img class="team-crest" src="{html.escape(h_crest)}" alt="">' if h_crest else ""
                 a_img = f'<img class="team-crest" src="{html.escape(a_crest)}" alt="">' if a_crest else ""
 
-                is_finished = status == "FINISHED"
                 top1_hit = evaluate_market_hit(pred["market"], hg_val, ag_val) if is_finished else None
                 top1_badge = ""
                 if is_finished:
