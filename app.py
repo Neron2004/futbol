@@ -251,7 +251,7 @@ CUP_META = {
     "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", []),
     "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", []),
     "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", []),
-    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", []),
+    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", ["ned.dutch_cup", "ned.knvb"]),
     "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"]),
 }
 
@@ -331,7 +331,20 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
 
     found: list[dict] = []
     seen: set[str] = set()
-    compact_dates = [d.replace("-", "") for d in date_list]
+
+    # Incluir el día siguiente en UTC para capturar partidos nocturnos que en LOCAL_TZ siguen siendo el día elegido
+    expanded_dates: list[str] = []
+    for d_str in date_list:
+        if d_str not in expanded_dates:
+            expanded_dates.append(d_str)
+        try:
+            d_next = (datetime.fromisoformat(d_str).date() + timedelta(days=1)).isoformat()
+            if d_next not in expanded_dates:
+                expanded_dates.append(d_next)
+        except Exception:
+            pass
+
+    compact_dates = [d.replace("-", "") for d in expanded_dates]
 
     for code in comp_codes:
         if code not in espn_map:
@@ -359,11 +372,9 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
                         utc_dt = ev.get("date", "")
                         local_dt = parse_local_dt(utc_dt)
-                        # Verificar que el partido pertenezca realmente al día solicitado en hora local
-                        if local_dt is None or local_dt.strftime("%Y%m%d") != c_date:
-                            continue
+                        local_day_key = local_dt.strftime("%Y-%m-%d") if local_dt else utc_dt[:10]
 
-                        key = f"{code}_{h_name.lower()}_{a_name.lower()}_{local_dt.strftime('%Y-%m-%d')}"
+                        key = f"{code}_{h_name.lower()}_{a_name.lower()}_{local_day_key}"
                         if key in seen:
                             continue
                         seen.add(key)
@@ -542,7 +553,6 @@ def analyze_match_poisson(
         "BTTS NO": p_btts_no,
     }
 
-    # Ordenar todas las opciones de mayor a menor probabilidad
     sorted_markets = sorted(raw_markets.items(), key=lambda item: item[1], reverse=True)
     top_picks = []
     for mkt_name, raw_p in sorted_markets[:3]:
@@ -683,14 +693,13 @@ def main() -> None:
             st.session_state.only_live = False
             st.rerun()
 
-    # Consultar exclusivamente la fecha seleccionada
     fd_matches = []
     if api_token:
         try:
             fd_matches = fetch_fd_matches(
                 api_token,
                 chosen_date.isoformat(),
-                chosen_date.isoformat(),
+                (chosen_date + timedelta(days=1)).isoformat(),
             )
         except Exception as exc:
             st.caption(f"Aviso API: {exc}")
