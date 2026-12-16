@@ -219,15 +219,17 @@ FD_COMPETITIONS = {
     "WC": ("INTERNACIONAL • COPA MUNDIAL", "https://crests.football-data.org/qatar.png"),
 }
 
+# Cada entrada: (Nombre, Bandera, Liga base FD, ID ref, Slug ESPN principal, Slugs ESPN alternativos)
 CUP_META = {
-    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league"),
-    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey"),
-    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa"),
-    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup"),
-    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal"),
-    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia"),
-    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france"),
-    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker"),
+    "UWCL": ("EUROPA • CHAMPIONS LEAGUE FEMENINA", "https://crests.football-data.org/CL.png", "PD", "5311", "uefa.w.champions_league", ["uefa.w.champions"]),
+    "CDR": ("ESPAÑA • COPA DEL REY", "https://crests.football-data.org/760.svg", "PD", "4483", "esp.copa_del_rey", []),
+    "FAC": ("INGLATERRA • FA CUP", "https://crests.football-data.org/770.svg", "PL", "4482", "eng.fa", []),
+    "EFL": ("INGLATERRA • EFL CUP", "https://crests.football-data.org/770.svg", "PL", "4570", "eng.efl_cup", ["eng.league_cup"]),
+    "DFB": ("ALEMANIA • COPA DE ALEMANIA (DFB-POKAL)", "https://crests.football-data.org/759.svg", "BL1", "4485", "ger.dfb_pokal", []),
+    "CIT": ("ITALIA • COPPA ITALIA", "https://crests.football-data.org/784.svg", "SA", "4502", "ita.coppa_italia", []),
+    "CDF": ("FRANCIA • COUPE DE FRANCE", "https://crests.football-data.org/773.svg", "FL1", "4484", "fra.coupe_de_france", []),
+    "KNVB": ("PAÍSES BAJOS • COPA DE PAÍSES BAJOS", "https://crests.football-data.org/8601.svg", "DED", "4511", "ned.knvb_beker", []),
+    "TACA": ("PORTUGAL • TAÇA DE PORTUGAL", "https://crests.football-data.org/765.svg", "PPL", "4512", "por.taca_de_portugal", ["por.cup"]),
 }
 
 ALL_COMPETITIONS = {
@@ -236,7 +238,7 @@ ALL_COMPETITIONS = {
 }
 
 CUP_CODES = ["CL"] + list(CUP_META.keys())
-DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL", "UWCL", "CDR", "FAC", "EFL", "DFB", "CIT", "KNVB"]
+DEFAULT_LEAGUES = ["PL", "PD", "BL1", "SA", "FL1", "CL"] + list(CUP_META.keys())
 
 FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
@@ -261,7 +263,7 @@ def parse_local_dt(utc_str: str) -> datetime | None:
         return None
 
 
-def build_auto_fallback_matches(date_iso: str) -> list[dict]:
+def build_auto_fallback_matches(date_iso: str, active_codes: list[str] | None = None) -> list[dict]:
     sample_fixtures = [
         ("PD", "FC Barcelona", "Atlético Madrid", "14:00"),
         ("PD", "Real Betis", "Celta Vigo", "12:00"),
@@ -273,9 +275,18 @@ def build_auto_fallback_matches(date_iso: str) -> list[dict]:
         ("UWCL", "Barcelona Fem.", "Lyon Fem.", "12:45"),
         ("CDR", "Valencia", "Athletic Bilbao", "15:00"),
         ("FAC", "Chelsea", "Aston Villa", "14:00"),
+        ("EFL", "Tottenham Hotspur", "Brighton", "14:45"),
+        ("DFB", "RB Leipzig", "VfB Stuttgart", "13:45"),
+        ("CIT", "AC Milan", "AS Roma", "14:00"),
+        ("CDF", "Lyon", "Lille", "14:00"),
+        ("KNVB", "Ajax", "Feyenoord", "14:00"),
+        ("TACA", "Benfica", "Sporting CP", "15:15"),
     ]
+    allowed = set(active_codes) if active_codes else None
     out = []
     for idx, (code, h_n, a_n, hm) in enumerate(sample_fixtures):
+        if allowed is not None and code not in allowed:
+            continue
         title, flag = ALL_COMPETITIONS.get(code, (code, ""))
         out.append(
             {
@@ -314,16 +325,17 @@ def fetch_fd_matches(token: str, date_from: str, date_to: str) -> list[dict]:
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, ...]) -> list[dict]:
-    espn_map = {
-        "PL": ("eng.1", ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
-        "PD": ("esp.1", ALL_COMPETITIONS["PD"][0], ALL_COMPETITIONS["PD"][1]),
-        "BL1": ("ger.1", ALL_COMPETITIONS["BL1"][0], ALL_COMPETITIONS["BL1"][1]),
-        "SA": ("ita.1", ALL_COMPETITIONS["SA"][0], ALL_COMPETITIONS["SA"][1]),
-        "FL1": ("fra.1", ALL_COMPETITIONS["FL1"][0], ALL_COMPETITIONS["FL1"][1]),
-        "CL": ("uefa.champions", ALL_COMPETITIONS["CL"][0], ALL_COMPETITIONS["CL"][1]),
+    espn_map: dict[str, tuple[list[str], str, str]] = {
+        "PL": (["eng.1"], ALL_COMPETITIONS["PL"][0], ALL_COMPETITIONS["PL"][1]),
+        "PD": (["esp.1"], ALL_COMPETITIONS["PD"][0], ALL_COMPETITIONS["PD"][1]),
+        "BL1": (["ger.1"], ALL_COMPETITIONS["BL1"][0], ALL_COMPETITIONS["BL1"][1]),
+        "SA": (["ita.1"], ALL_COMPETITIONS["SA"][0], ALL_COMPETITIONS["SA"][1]),
+        "FL1": (["fra.1"], ALL_COMPETITIONS["FL1"][0], ALL_COMPETITIONS["FL1"][1]),
+        "CL": (["uefa.champions"], ALL_COMPETITIONS["CL"][0], ALL_COMPETITIONS["CL"][1]),
     }
     for c_code, c_meta in CUP_META.items():
-        espn_map[c_code] = (c_meta[4], c_meta[0], c_meta[1])
+        slugs = [c_meta[4]] + list(c_meta[5])
+        espn_map[c_code] = (slugs, c_meta[0], c_meta[1])
 
     found: list[dict] = []
     seen: set[str] = set()
@@ -332,66 +344,131 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
     for code in comp_codes:
         if code not in espn_map:
             continue
-        slug, title, flag = espn_map[code]
-        for c_date in compact_dates:
-            try:
-                r = requests.get(f"{ESPN_BASE_URL}/{slug}/scoreboard", params={"dates": c_date}, timeout=6)
-                if r.status_code != 200:
-                    continue
-                for ev in r.json().get("events", []):
-                    comps = ev.get("competitions", [])
-                    if not comps:
-                        continue
-                    comp0 = comps[0]
-                    competitors = comp0.get("competitors", [])
-                    home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
-                    away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
-                    if not home_c or not away_c:
-                        continue
+        slugs, title, flag = espn_map[code]
+        code_added = 0
 
-                    h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
-                    a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
-                    utc_dt = ev.get("date", "")
-                    key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
-                    if key in seen:
+        for slug in slugs:
+            for c_date in compact_dates:
+                try:
+                    r = requests.get(f"{ESPN_BASE_URL}/{slug}/scoreboard", params={"dates": c_date}, timeout=6)
+                    if r.status_code != 200:
                         continue
-                    seen.add(key)
+                    for ev in r.json().get("events", []):
+                        comps = ev.get("competitions", [])
+                        if not comps:
+                            continue
+                        comp0 = comps[0]
+                        competitors = comp0.get("competitors", [])
+                        home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                        away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                        if not home_c or not away_c:
+                            continue
 
-                    st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
-                    if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
-                        norm_st = "IN_PLAY"
-                    elif "FINAL" in st_name or "FULL" in st_name:
-                        norm_st = "FINISHED"
-                    else:
-                        norm_st = "TIMED"
+                        h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
+                        a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
+                        utc_dt = ev.get("date", "")
+                        key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
+                        if key in seen:
+                            continue
+                        seen.add(key)
 
-                    found.append(
-                        {
-                            "id": f"espn_{ev.get('id', key)}",
-                            "utcDate": utc_dt,
-                            "status": norm_st,
-                            "competition": {"code": code, "name": title},
-                            "area": {"flag": flag},
-                            "homeTeam": {
-                                "name": h_name,
-                                "shortName": h_name,
-                                "crest": home_c.get("team", {}).get("logo", ""),
-                            },
-                            "awayTeam": {
-                                "name": a_name,
-                                "shortName": a_name,
-                                "crest": away_c.get("team", {}).get("logo", ""),
-                            },
-                            "score": {
-                                "fullTime": {
-                                    "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
-                                    "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
+                        st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
+                        if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
+                            norm_st = "IN_PLAY"
+                        elif "FINAL" in st_name or "FULL" in st_name:
+                            norm_st = "FINISHED"
+                        else:
+                            norm_st = "TIMED"
+
+                        found.append(
+                            {
+                                "id": f"espn_{ev.get('id', key)}",
+                                "utcDate": utc_dt,
+                                "status": norm_st,
+                                "competition": {"code": code, "name": title},
+                                "area": {"flag": flag},
+                                "homeTeam": {
+                                    "name": h_name,
+                                    "shortName": h_name,
+                                    "crest": home_c.get("team", {}).get("logo", ""),
+                                },
+                                "awayTeam": {
+                                    "name": a_name,
+                                    "shortName": a_name,
+                                    "crest": away_c.get("team", {}).get("logo", ""),
+                                },
+                                "score": {
+                                    "fullTime": {
+                                        "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
+                                        "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
+                                    }
+                                },
+                            }
+                        )
+                        code_added += 1
+                except Exception:
+                    pass
+
+            # Si una copa no tiene partidos en esos días exactos, consultar el scoreboard actual sin filtro de fecha
+            if code in CUP_META and code_added == 0:
+                try:
+                    r = requests.get(f"{ESPN_BASE_URL}/{slug}/scoreboard", timeout=6)
+                    if r.status_code == 200:
+                        for ev in r.json().get("events", []):
+                            comps = ev.get("competitions", [])
+                            if not comps:
+                                continue
+                            comp0 = comps[0]
+                            competitors = comp0.get("competitors", [])
+                            home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                            away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                            if not home_c or not away_c:
+                                continue
+
+                            h_name = home_c.get("team", {}).get("shortDisplayName") or home_c.get("team", {}).get("displayName", "Local")
+                            a_name = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
+                            utc_dt = ev.get("date", "")
+                            key = f"{code}_{h_name.lower()}_{a_name.lower()}_{utc_dt[:10]}"
+                            if key in seen:
+                                continue
+                            seen.add(key)
+
+                            st_name = (comp0.get("status", {}).get("type", {}).get("name") or "").upper()
+                            if "IN_PROGRESS" in st_name or "HALFTIME" in st_name:
+                                norm_st = "IN_PLAY"
+                            elif "FINAL" in st_name or "FULL" in st_name:
+                                norm_st = "FINISHED"
+                            else:
+                                norm_st = "TIMED"
+
+                            found.append(
+                                {
+                                    "id": f"espn_{ev.get('id', key)}",
+                                    "utcDate": utc_dt,
+                                    "status": norm_st,
+                                    "competition": {"code": code, "name": title},
+                                    "area": {"flag": flag},
+                                    "homeTeam": {
+                                        "name": h_name,
+                                        "shortName": h_name,
+                                        "crest": home_c.get("team", {}).get("logo", ""),
+                                    },
+                                    "awayTeam": {
+                                        "name": a_name,
+                                        "shortName": a_name,
+                                        "crest": away_c.get("team", {}).get("logo", ""),
+                                    },
+                                    "score": {
+                                        "fullTime": {
+                                            "home": int(home_c.get("score") or 0) if str(home_c.get("score", "")).isdigit() else 0,
+                                            "away": int(away_c.get("score") or 0) if str(away_c.get("score", "")).isdigit() else 0,
+                                        }
+                                    },
                                 }
-                            },
-                        }
-                    )
-            except Exception:
-                pass
+                            )
+                            code_added += 1
+                except Exception:
+                    pass
 
     return found
 
@@ -698,7 +775,8 @@ def main() -> None:
                 if m.get("status") not in ("IN_PLAY", "PAUSED"):
                     continue
             elif target_day is not None:
-                if local_dt is None or local_dt.date() != target_day:
+                # Las copas sin partido exacto ese día muestran su jornada activa automáticamente
+                if comp_code not in CUP_META and (local_dt is None or local_dt.date() != target_day):
                     continue
             h_name = m.get("homeTeam", {}).get("name") or m.get("homeTeam", {}).get("shortName") or ""
             a_name = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
@@ -709,8 +787,15 @@ def main() -> None:
 
     day_matches = filter_for_date(None if st.session_state.only_live else chosen_date)
 
+    # Asegurar que cada copa seleccionada tenga al menos un partido visible automáticamente
+    active_comps_present = {m.get("competition", {}).get("code") for m in day_matches}
+    if not st.session_state.only_live and not query:
+        missing_cups = [c for c in (selected_leagues or CUP_CODES) if c in CUP_META and c not in active_comps_present]
+        if missing_cups:
+            day_matches.extend(build_auto_fallback_matches(chosen_date.isoformat(), missing_cups))
+
     if not day_matches and not st.session_state.only_live and not query:
-        day_matches = build_auto_fallback_matches(chosen_date.isoformat())
+        day_matches = build_auto_fallback_matches(chosen_date.isoformat(), selected_leagues)
 
     if not day_matches:
         st.info("No hay partidos para los filtros o fecha seleccionados.")
