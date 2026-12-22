@@ -207,20 +207,31 @@ def canonical_team_key(name: str) -> str:
     s = strip_accents(name)
     for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]:
         s = s.replace(ch, " ")
-    s = " ".join(s.split())
+    tokens = s.split()
+    s = " ".join(tokens)
     if "braga" in s:
         return "braga"
     if "viseu" in s or "academico" in s or "acad" in s:
         return "acad_viseu"
     if "estoril" in s:
         return "estoril"
-    if "sporting" in s and ("lisboa" in s or "lisbon" in s or "portugal" in s or "cp" in s.split() or s == "sporting"):
+    if "sporting" in s and ("lisboa" in s or "lisbon" in s or "portugal" in s or "cp" in tokens or s == "sporting"):
         return "sporting_lisboa"
-    stop = {"fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "gd", "club", "futbol", "football", "deportivo", "real", "atletico", "women", "u21", "the", "de", "del", "la", "las", "los"}
-    toks = [w for w in s.split() if w not in stop and len(w) >= 3]
+    stop = {
+        "fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "gd",
+        "club", "futbol", "football", "deportivo", "real", "atletico", "women",
+        "u21", "the", "de", "del", "la", "las", "los",
+    }
+    toks = [w for w in tokens if w not in stop and len(w) >= 3]
     if toks:
         return "_".join(toks[:2])
     return "".join(ch for ch in s if ch.isalnum())[:8]
+
+
+def match_pair_key(home_name: str, away_name: str, date_iso: str = "") -> str:
+    kh, ka = canonical_team_key(home_name), canonical_team_key(away_name)
+    pair = "__".join(sorted([kh, ka]))
+    return f"{date_iso}__{pair}" if date_iso else pair
 
 
 def get_secret_or_default(key_name: str, default: str = "") -> str:
@@ -491,7 +502,7 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         utc_dt = ev.get("date", "")
                         local_dt = parse_local_dt(utc_dt)
                         d_key = local_dt.strftime("%Y-%m-%d") if local_dt else utc_dt[:10]
-                        key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
+                        key = match_pair_key(h_n, a_n, d_key)
                         if key in seen: continue
                         seen.add(key)
                         st_name = (comps[0].get("status", {}).get("type", {}).get("name") or "").upper()
@@ -581,7 +592,7 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_c
         for _, r in src.iterrows():
             eh, ea = str(r["home"]), str(r["away"])
             if (teams_match_loosely(home_team, eh) and teams_match_loosely(away_team, ea)) or (teams_match_loosely(home_team, ea) and teams_match_loosely(away_team, eh)):
-                key = f"{r.get('date', '')}_{canonical_team_key(eh)}_{canonical_team_key(ea)}_{r['home_goals']}_{r['away_goals']}"
+                key = f"{r.get('date', '')}_{match_pair_key(eh, ea)}_{r['home_goals']}_{r['away_goals']}"
                 if key not in seen:
                     seen.add(key)
                     items.append({"date": str(r.get("date") or ""), "home": eh, "away": ea, "home_goals": int(r["home_goals"]), "away_goals": int(r["away_goals"])})
@@ -843,6 +854,12 @@ def _match_richness(m: dict) -> tuple[int, int]:
     return (live_score, len(h_n) + len(a_n))
 
 
+def _entry_richness(item: dict) -> tuple[int, int]:
+    lbl = str(item.get("time_lbl") or "")
+    live_score = 1 if (lbl.startswith("LIVE") or lbl.startswith("FT")) else 0
+    return (live_score, len(str(item.get("h") or "")) + len(str(item.get("a") or "")))
+
+
 def main() -> None:
     for k, v in [("selected_leagues", DEFAULT_LEAGUES.copy()), ("selected_day_idx", 1), ("only_live", False), ("active_match_key", None), ("odds_overrides", {})]:
         if k not in st.session_state: st.session_state[k] = v
@@ -897,7 +914,7 @@ def main() -> None:
         if fd_err: st.caption(f"Aviso FD: {fd_err}")
 
     left_col, right_col = st.columns([1.15, 2.35], gap="large")
-    evaluated_log, verified_hits, alerts_log, analyzed_entries = [], [], [], []
+    evaluated_log, verified_hits, alerts_log, raw_entries = [], [], [], []
 
     with left_col:
         st.markdown('<div class="panel-box"><div class="panel-title">📅 PARTIDOS DISPONIBLES</div><div class="panel-desc">Selecciona fecha, liga y partido</div>', unsafe_allow_html=True)
@@ -932,7 +949,7 @@ def main() -> None:
             comp_title = m.get("competition", {}).get("name") or ALL_COMPETITIONS.get(comp_code, (comp_code, ""))[0]
             if search_q and search_q not in h_n.lower() and search_q not in a_n.lower() and search_q not in comp_title.lower(): continue
             d_key = local_dt.strftime("%Y-%m-%d") if local_dt else chosen_date.isoformat()
-            dedup_key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
+            dedup_key = match_pair_key(h_n, a_n, d_key)
             if dedup_key in best_by_key:
                 dup_removed += 1
                 if _match_richness(m) > _match_richness(best_by_key[dedup_key]):
@@ -964,7 +981,7 @@ def main() -> None:
                     elapsed = ((now_local - local_dt).total_seconds() / 60.0) if local_dt else 0.0
                     is_fin = any(k in status for k in ("FINISHED", "FT", "FINAL")) or (elapsed >= 1.0 and (hg_v + ag_v) > 0 and status not in ("TIMED", "SCHEDULED"))
                     is_live_m = (not is_fin) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed < 120.0 and (hg_v + ag_v) > 0))
-                    m_key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
+                    m_key = match_pair_key(h_n, a_n, d_key)
                     odds_rec = dict(file_odds_map.get(f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}") or {})
                     odds_rec.update(st.session_state.odds_overrides.get(m_key, {}))
 
@@ -983,21 +1000,24 @@ def main() -> None:
                         alerts_log.append(f"<b>{html.escape(h_n)} vs {html.escape(a_n)}:</b> Valor real en {html.escape(pred['pick_label'])} (EV {pred['pick_ev']*100:+.1f}% · Kelly {pred['pick_stake']:.2f}%)")
 
                     time_lbl = f"FT {hg_v}-{ag_v}" if is_fin else (f"LIVE {hg_v}-{ag_v}" if is_live_m else (local_dt.strftime("%H:%M") if local_dt else "--:--"))
-                    analyzed_entries.append({
+                    raw_entries.append({
                         "key": m_key, "comp": title, "h": h_n, "a": a_n, "time_lbl": time_lbl,
                         "pred": pred, "odds_rec": odds_rec, "h_form": h_form, "h_rest": h_rest,
                         "a_form": a_form, "a_rest": a_rest, "sources": sources,
                     })
-                    if st.button(f"{time_lbl} • {h_n} vs {a_n}", key=f"l_{m_key}", use_container_width=True, type="primary" if st.session_state.active_match_key == m_key else "secondary"):
-                        st.session_state.active_match_key = m_key
-                        st.rerun()
 
-        # Filtro final de seguridad contra duplicados entre grupos de liga
+        # Deduplicación final por clave canónica de cruce (conservando el más completo)
         dedup_entries_map: dict[str, dict] = {}
-        for item in analyzed_entries:
-            if item["key"] not in dedup_entries_map:
-                dedup_entries_map[item["key"]] = item
+        for item in raw_entries:
+            k = item["key"]
+            if k not in dedup_entries_map or _entry_richness(item) > _entry_richness(dedup_entries_map[k]):
+                dedup_entries_map[k] = item
         analyzed_entries = list(dedup_entries_map.values())
+
+        for item in analyzed_entries:
+            if st.button(f"{item['time_lbl']} • {item['h']} vs {item['a']}", key=f"l_{item['key']}", use_container_width=True, type="primary" if st.session_state.active_match_key == item["key"] else "secondary"):
+                st.session_state.active_match_key = item["key"]
+                st.rerun()
 
     with right_col:
         sel = next((e for e in analyzed_entries if e["key"] == st.session_state.active_match_key), None)
