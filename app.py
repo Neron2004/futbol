@@ -187,6 +187,22 @@ FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 THESPORTSDB_FREE_URL = "https://www.thesportsdb.com/api/v1/json/123"
 
+TEAM_ALIASES = {
+    "sporting cp": "sporting_lisboa",
+    "sporting clube de portugal": "sporting_lisboa",
+    "sporting lisbon": "sporting_lisboa",
+    "sporting": "sporting_lisboa",
+    "gd estoril praia": "estoril",
+    "estoril praia": "estoril",
+    "estoril": "estoril",
+    "sporting clube de braga": "braga",
+    "sc braga": "braga",
+    "braga": "braga",
+    "academico de viseu fc": "acad_viseu",
+    "academico viseu": "acad_viseu",
+    "acad. viseu": "acad_viseu",
+}
+
 
 @dataclass(frozen=True)
 class MatchRatings:
@@ -244,10 +260,20 @@ def normalize_team_tokens(name: str) -> set[str]:
 
 
 def canonical_team_key(name: str) -> str:
+    cleaned = (
+        name.lower()
+        .replace("á", "a").replace("é", "e").replace("í", "i")
+        .replace("ó", "o").replace("ú", "u").strip()
+    )
+    if cleaned in TEAM_ALIASES:
+        return TEAM_ALIASES[cleaned]
+    for k, v in TEAM_ALIASES.items():
+        if k in cleaned and ("sporting" in cleaned or "estoril" in cleaned or "braga" in cleaned or "viseu" in cleaned):
+            return v
     toks = sorted(normalize_team_tokens(name))
     if toks:
-        return toks[0][:5]
-    return "".join(ch for ch in name.lower() if ch.isalnum())[:6]
+        return toks[0][:6]
+    return "".join(ch for ch in cleaned if ch.isalnum())[:6]
 
 
 def teams_match_loosely(a: str, b: str) -> bool:
@@ -493,7 +519,8 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         a_n = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
                         utc_dt = ev.get("date", "")
                         local_dt = parse_local_dt(utc_dt)
-                        key = f"{code}_{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{local_dt.strftime('%Y-%m-%d') if local_dt else utc_dt[:10]}"
+                        hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else utc_dt[:10]
+                        key = f"{code}_{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{hour_bucket}"
                         if key in seen: continue
                         seen.add(key)
                         st_name = (comps[0].get("status", {}).get("type", {}).get("name") or "").upper()
@@ -864,7 +891,7 @@ def main() -> None:
     st.markdown(
         '<div class="top-brand-bar"><div><div class="brand-main">BULLET.io</div>'
         '<div class="brand-sub">LOCAL VS VISITA · 1X2 · H2H · HÁNDICAP · GOLES O/U · CÓRNER/TARJETAS (EST.)</div>'
-        '<div class="brand-formula"><span>Deduplicado:</span> Fusiona nombres equivalentes y muestra marcadores exactos (Local vs Visita).</div></div>'
+        '<div class="brand-formula"><span>Deduplicado:</span> Fusiona alias de equipos y franja horaria para evitar duplicados.</div></div>'
         '<div class="right-status-pill">⚡ Gratis · Tema Oscuro</div></div>',
         unsafe_allow_html=True,
     )
@@ -910,7 +937,7 @@ def main() -> None:
         search_q = c_l2.text_input("Buscar", placeholder="Equipo o liga...", label_visibility="collapsed").strip().lower()
         st.markdown("</div>", unsafe_allow_html=True)
 
-        seen, day_matches = set(), []
+        seen, day_matches, dup_removed = set(), [], 0
         for m in all_matches:
             comp_code = m.get("competition", {}).get("code") or "OTRO"
             if st.session_state.selected_leagues and comp_code not in st.session_state.selected_leagues and comp_code != "OTRO":
@@ -924,10 +951,16 @@ def main() -> None:
             a_n = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
             comp_title = m.get("competition", {}).get("name") or ALL_COMPETITIONS.get(comp_code, (comp_code, ""))[0]
             if search_q and search_q not in h_n.lower() and search_q not in a_n.lower() and search_q not in comp_title.lower(): continue
-            dedup_key = f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
-            if dedup_key in seen: continue
+            hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else ""
+            dedup_key = f"{comp_code}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{hour_bucket}"
+            if dedup_key in seen:
+                dup_removed += 1
+                continue
             seen.add(dedup_key)
             day_matches.append(m)
+
+        with st.sidebar:
+            st.caption(f"Duplicados fusionados: {dup_removed}")
 
         grouped: dict[str, list[dict]] = {}
         for m in day_matches:
@@ -948,7 +981,8 @@ def main() -> None:
                     elapsed = ((now_local - local_dt).total_seconds() / 60.0) if local_dt else 0.0
                     is_fin = any(k in status for k in ("FINISHED", "FT", "FINAL")) or (elapsed >= 1.0 and (hg_v + ag_v) > 0 and status not in ("TIMED", "SCHEDULED"))
                     is_live_m = (not is_fin) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed < 120.0 and (hg_v + ag_v) > 0))
-                    m_key = f"{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
+                    hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else ""
+                    m_key = f"{comp_code}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{hour_bucket}"
                     odds_rec = dict(file_odds_map.get(f"{h_n.lower()}__{a_n.lower()}") or file_odds_map.get(f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}") or {})
                     odds_rec.update(st.session_state.odds_overrides.get(m_key, {}))
 
