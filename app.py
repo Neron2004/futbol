@@ -26,6 +26,16 @@ st.markdown(
     .stApp { background-color: #060b14; color: #f1f5f9; }
     header[data-testid="stHeader"] { background-color: #060b14; }
     section[data-testid="stSidebar"] { background-color: #0b1220; border-right: 1px solid #1a273b; }
+    [data-testid="stFileUploaderDropzone"] {
+        background-color: #0f1a2b !important;
+        border: 1px dashed #2c4366 !important;
+        color: #cbd5e1 !important;
+    }
+    [data-testid="stFileUploaderDropzone"] button {
+        background-color: #162842 !important;
+        color: #f8fafc !important;
+        border: 1px solid #2e4b75 !important;
+    }
     .top-brand-bar {
         display: flex; justify-content: space-between; align-items: center;
         padding: 10px 6px 14px 6px; border-bottom: 1px solid #162235;
@@ -79,14 +89,6 @@ st.markdown(
     .vs-row { display: flex; justify-content: space-between; font-size: 12px; color: #94a3b8; padding: 4px 0; border-top: 1px solid #162336; }
     .vs-row strong { color: #f1f5f9; }
     .form-card { background: #0f1a2b; border: 1px solid #1d2f49; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
-    .form-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; gap: 10px; }
-    .form-row + .form-row { border-top: 1px solid #192940; }
-    .form-team { font-weight: 700; font-size: 14px; }
-    .form-pills { display: flex; gap: 5px; }
-    .fp-g { background: #16a34a; color: #fff; font-weight: 800; font-size: 11px; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
-    .fp-e { background: #475569; color: #fff; font-weight: 800; font-size: 11px; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
-    .fp-p { background: #e11d48; color: #fff; font-weight: 800; font-size: 11px; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
-    .fp-n { background: #1e293b; color: #94a3b8; font-weight: 700; font-size: 10px; padding: 2px 7px; border-radius: 999px; }
     .prob-bar { display: flex; width: 100%; height: 36px; border-radius: 10px; overflow: hidden; gap: 3px; margin: 8px 0 12px 0; }
     .prob-seg { display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #fff; }
     .val-card { background: #0f1a2b; border: 1px solid #1e314d; border-radius: 12px; padding: 12px 14px; height: 100%; }
@@ -222,13 +224,49 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
         return f"{date_iso}T20:00:00Z"
 
 
+def normalize_team_tokens(name: str) -> set[str]:
+    stop = {
+        "fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "vfb", "sv", "rb", "rc",
+        "sd", "ca", "club", "futbol", "fútbol", "football", "deportivo", "real", "atletico",
+        "atlético", "sporting", "cp", "women", "w", "fem", "femenino", "the", "de", "del",
+        "la", "las", "los", "united", "city", "praia", "viseu", "academico", "académico", "acad",
+    }
+    cleaned = (
+        name.lower()
+        .replace("ä", "a").replace("ö", "o").replace("ü", "u")
+        .replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u")
+        .replace("ø", "o").replace("å", "a").replace("æ", "ae")
+    )
+    for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]:
+        cleaned = cleaned.replace(ch, " ")
+    toks = {w.strip() for w in cleaned.split() if len(w.strip()) >= 3 and w.strip() not in stop}
+    return toks or ({cleaned.strip()} if len(cleaned.strip()) >= 3 else set())
+
+
+def canonical_team_key(name: str) -> str:
+    toks = sorted(normalize_team_tokens(name))
+    if toks:
+        return toks[0][:5]
+    return "".join(ch for ch in name.lower() if ch.isalnum())[:6]
+
+
+def teams_match_loosely(a: str, b: str) -> bool:
+    al, bl = a.lower().strip(), b.lower().strip()
+    if not al or not bl:
+        return False
+    if al == bl or al in bl or bl in al:
+        return True
+    ta, tb = normalize_team_tokens(a), normalize_team_tokens(b)
+    return bool(ta & tb) or any(len(x) >= 4 and len(y) >= 4 and (x in y or y in x) for x in ta for y in tb)
+
+
 def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
     lbl = f"{league_raw} {country_raw}".lower()
     if "premier league" in lbl and "women" not in lbl: return "PL"
     if "la liga" in lbl or "laliga" in lbl or "primera division" in lbl: return "SD" if ("hypermotion" in lbl or "segunda" in lbl) else "PD"
     if "bundesliga" in lbl and "2" not in lbl: return "BL1"
     if "supercoppa" in lbl or ("super cup" in lbl and "italy" in lbl): return "ITA_SUP"
-    if "serie a" in lbl and ("italy" in lbl or "serie a" in lbl): return "SA"
+    if "serie a" in lbl: return "SA"
     if "ligue 1" in lbl: return "FL1"
     if "championship" in lbl and "england" in lbl: return "ELC"
     if "efl trophy" in lbl or "football league trophy" in lbl: return "EFL_TROPHY"
@@ -288,8 +326,8 @@ def parse_uploaded_odds(uploaded_file) -> dict[str, dict]:
         if df_o.empty: return {}
         out: dict[str, dict] = {}
         for _, r in df_o.iterrows():
-            h = str(r.get("home") or r.get("local") or "").strip().lower()
-            a = str(r.get("away") or r.get("visita") or "").strip().lower()
+            h = str(r.get("home") or r.get("local") or "").strip()
+            a = str(r.get("away") or r.get("visita") or "").strip()
             if not h or not a: continue
             def f_or_none(keys):
                 for k in keys:
@@ -297,7 +335,7 @@ def parse_uploaded_odds(uploaded_file) -> dict[str, dict]:
                         v = float(r[k])
                         if v > 1.0: return v
                 return None
-            out[f"{h}__{a}"] = {
+            rec = {
                 "open_1": f_or_none(["open_1", "o1"]), "open_x": f_or_none(["open_x", "ox"]), "open_2": f_or_none(["open_2", "o2"]),
                 "odds_1": f_or_none(["odds_1", "1", "cur_1"]), "odds_x": f_or_none(["odds_x", "x", "cur_x"]), "odds_2": f_or_none(["odds_2", "2", "cur_2"]),
                 "close_1": f_or_none(["close_1", "c1"]), "close_x": f_or_none(["close_x", "cx"]), "close_2": f_or_none(["close_2", "c2"]),
@@ -307,6 +345,8 @@ def parse_uploaded_odds(uploaded_file) -> dict[str, dict]:
                 "line_ou": float(r["line_ou"]) if "line_ou" in r and pd.notna(r["line_ou"]) else 2.5,
                 "line_ah": float(r["line_ah"]) if "line_ah" in r and pd.notna(r["line_ah"]) else -0.5,
             }
+            out[f"{h.lower()}__{a.lower()}"] = rec
+            out[f"{canonical_team_key(h)}__{canonical_team_key(a)}"] = rec
         return out
     except Exception:
         return {}
@@ -453,7 +493,7 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         a_n = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
                         utc_dt = ev.get("date", "")
                         local_dt = parse_local_dt(utc_dt)
-                        key = f"{code}_{h_n.lower()}_{a_n.lower()}_{local_dt.strftime('%Y-%m-%d') if local_dt else utc_dt[:10]}"
+                        key = f"{code}_{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{local_dt.strftime('%Y-%m-%d') if local_dt else utc_dt[:10]}"
                         if key in seen: continue
                         seen.add(key)
                         st_name = (comps[0].get("status", {}).get("type", {}).get("name") or "").upper()
@@ -516,22 +556,6 @@ def fetch_finished_by_comp_with_meta(comp_code: str, token: str) -> tuple[pd.Dat
     return pd.DataFrame(rows), (sources or ["Sin historial real"])
 
 
-def normalize_team_tokens(name: str) -> set[str]:
-    stop = {"fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "vfb", "sv", "rb", "rc", "sd", "ca", "club", "futbol", "fútbol", "football", "deportivo", "real", "atletico", "atlético", "women", "w", "fem", "femenino", "the", "de", "del", "la", "las", "los", "united", "city"}
-    cleaned = name.lower().replace("ä", "a").replace("ö", "o").replace("ü", "u").replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u").replace("ø", "o").replace("å", "a").replace("æ", "ae")
-    for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]: cleaned = cleaned.replace(ch, " ")
-    toks = {w.strip() for w in cleaned.split() if len(w.strip()) >= 3 and w.strip() not in stop}
-    return toks or ({cleaned.strip()} if len(cleaned.strip()) >= 3 else set())
-
-
-def teams_match_loosely(a: str, b: str) -> bool:
-    al, bl = a.lower().strip(), b.lower().strip()
-    if not al or not bl: return False
-    if al == bl or al in bl or bl in al: return True
-    ta, tb = normalize_team_tokens(a), normalize_team_tokens(b)
-    return bool(ta & tb) or any(len(x) >= 4 and len(y) >= 4 and (x in y or y in x) for x in ta for y in tb)
-
-
 def compute_team_form_and_rest(df: pd.DataFrame, team_name: str, match_date_iso: str) -> tuple[list[str], str]:
     if df is None or df.empty: return [], "N/D"
     sub = df[df["home"].apply(lambda x: teams_match_loosely(team_name, str(x))) | df["away"].apply(lambda x: teams_match_loosely(team_name, str(x)))].copy()
@@ -559,7 +583,7 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_c
         for _, r in src.iterrows():
             eh, ea = str(r["home"]), str(r["away"])
             if (teams_match_loosely(home_team, eh) and teams_match_loosely(away_team, ea)) or (teams_match_loosely(home_team, ea) and teams_match_loosely(away_team, eh)):
-                key = f"{r.get('date', '')}_{eh.lower()}_{ea.lower()}_{r['home_goals']}_{r['away_goals']}"
+                key = f"{r.get('date', '')}_{canonical_team_key(eh)}_{canonical_team_key(ea)}_{r['home_goals']}_{r['away_goals']}"
                 if key not in seen:
                     seen.add(key)
                     items.append({"date": str(r.get("date") or ""), "home": eh, "away": ea, "home_goals": int(r["home_goals"]), "away_goals": int(r["away_goals"])})
@@ -653,8 +677,6 @@ def analyze_match_poisson(
     line_ou = float(odds_rec.get("line_ou") or 2.5)
     p_over_line = float(mat[tot_g > line_ou].sum())
     p_under_line = float(mat[tot_g < line_ou].sum())
-    p_over_25 = float(mat[tot_g > 2.5].sum())
-    p_under_25 = float(mat[tot_g < 2.5].sum())
     p_btts = float(np.clip((1.0 - float(np.sum(mat[0, :]))) * (1.0 - float(np.sum(mat[:, 0]))), 0.08, 0.90))
 
     line_ah = float(odds_rec.get("line_ah") or -0.5)
@@ -670,7 +692,6 @@ def analyze_match_poisson(
     exp_cards = cards_h + cards_a
 
     cur_1x2 = [odds_rec.get("odds_1"), odds_rec.get("odds_x"), odds_rec.get("odds_2")]
-    open_1x2 = [odds_rec.get("open_1"), odds_rec.get("open_x"), odds_rec.get("open_2")]
     close_1x2 = [odds_rec.get("close_1"), odds_rec.get("close_x"), odds_rec.get("close_2")]
     nv_1x2 = no_vig_probs(cur_1x2)
     has_real_1x2 = any(o is not None and o > 1.0 for o in cur_1x2)
@@ -685,7 +706,6 @@ def analyze_match_poisson(
         stake = kelly_quarter_capped(p_mod, od) if (has_od and ev is not None and ev > 0) else 0.0
         cards.append({"label": lbl, "p_model": p_mod, "p_novig": p_nv, "odds": od if has_od else None, "ev": ev, "stake_pct": stake * 100.0})
 
-    # Selección variada: prioridad a EV real; si no hay cuotas, compara mercados de 1 opción (nunca clona 1X)
     single_options = [
         {"label": f"{home_team} (1)", "market": "1X2", "prob": p_home, "odds": cur_1x2[0], "idx_1x2": 0, "edge": p_home - 0.42},
         {"label": "Empate (X)", "market": "1X2", "prob": p_draw, "odds": cur_1x2[1], "idx_1x2": 1, "edge": p_draw - 0.27},
@@ -699,23 +719,15 @@ def analyze_match_poisson(
         opt["ev"] = ((opt["prob"] * od) - 1.0) if (od is not None and od > 1.0) else None
 
     real_ev_opts = [o for o in single_options if o["ev"] is not None and o["ev"] >= 0.03 and o["prob"] >= 0.35]
-    if real_ev_opts:
-        best_opt = max(real_ev_opts, key=lambda o: o["ev"])
-    else:
-        best_opt = max(single_options, key=lambda o: o["edge"])
+    best_opt = max(real_ev_opts, key=lambda o: o["ev"]) if real_ev_opts else max(single_options, key=lambda o: o["edge"])
 
-    # Alternativa Doble Oportunidad solo si supera 74%
     dc_alt = None
     if (p_home + p_draw) >= 0.74 and p_home >= p_away:
-        dc_alt = f"1X ({p_home+p_draw:.0f}%)"
+        dc_alt = f"1X ({(p_home+p_draw)*100:.0f}%)"
     elif (p_away + p_draw) >= 0.74 and p_away > p_home:
-        dc_alt = f"X2 ({p_away+p_draw:.0f}%)"
+        dc_alt = f"X2 ({(p_away+p_draw)*100:.0f}%)"
 
-    pick_label = best_opt["label"]
-    pick_market = best_opt["market"]
-    pick_prob = best_opt["prob"]
-    pick_odds = best_opt["odds"]
-    pick_ev = best_opt["ev"]
+    pick_label, pick_market, pick_prob, pick_odds, pick_ev = best_opt["label"], best_opt["market"], best_opt["prob"], best_opt["odds"], best_opt["ev"]
     pick_stake = kelly_quarter_capped(pick_prob, pick_odds) * 100.0 if (pick_odds and pick_ev and pick_ev > 0) else 0.0
     best_idx = int(np.argmax(probs_1x2))
 
@@ -744,33 +756,24 @@ def analyze_match_poisson(
     if ratings.warning is not None: tags.append("DATOS LIMITADOS")
 
     sub_mat = mat[:5, :5] * 100.0
-    top_scores = []
-    for i in range(5):
-        for j in range(5):
-            top_scores.append((float(sub_mat[i, j]), f"{i}-{j}"))
-    top_scores.sort(reverse=True)
+    top_scores = sorted(((float(sub_mat[i, j]), f"{i}-{j}") for i in range(5) for j in range(5)), reverse=True)[:3]
 
     h2h_goals = [int(it["home_goals"]) + int(it["away_goals"]) for it in h2h_list]
     h2h_btts = [1 for it in h2h_list if int(it["home_goals"]) > 0 and int(it["away_goals"]) > 0]
-    h2h_summary = {
-        "n": len(h2h_list),
-        "avg_goals": float(np.mean(h2h_goals)) if h2h_goals else None,
-        "btts_pct": (len(h2h_btts) / len(h2h_list) * 100.0) if h2h_list else None,
-    }
+    h2h_summary = {"n": len(h2h_list), "avg_goals": float(np.mean(h2h_goals)) if h2h_goals else None, "btts_pct": (len(h2h_btts) / len(h2h_list) * 100.0) if h2h_list else None}
 
     return {
         "ratings": ratings, "lam_h": lam_h, "lam_a": lam_a, "exp_total": exp_total,
         "corners_h": corners_h, "corners_a": corners_a, "exp_corners": exp_corners,
         "cards_h": cards_h, "cards_a": cards_a, "exp_cards": exp_cards,
-        "p_home": p_home, "p_draw": p_draw, "p_away": p_away,
-        "p_over_25": p_over_25, "p_under_25": p_under_25, "p_btts": p_btts,
+        "p_home": p_home, "p_draw": p_draw, "p_away": p_away, "p_btts": p_btts,
         "line_ou": line_ou, "line_ah": line_ah, "p_ah_home": p_ah_home, "p_ah_away": p_ah_away,
         "cards": cards, "best_idx": best_idx, "has_real_1x2": has_real_1x2,
-        "open_1x2": open_1x2, "cur_1x2": cur_1x2, "close_1x2": close_1x2, "nv_1x2": nv_1x2,
+        "cur_1x2": cur_1x2, "close_1x2": close_1x2, "nv_1x2": nv_1x2,
         "pick_label": pick_label, "pick_market": pick_market, "pick_prob": pick_prob,
         "pick_odds": pick_odds, "pick_ev": pick_ev, "pick_stake": pick_stake, "clv_pct": clv_pct,
         "dc_alt": dc_alt, "tags": tags, "multi_rows": multi_rows,
-        "heat_mat": sub_mat, "top_scores": top_scores[:3],
+        "heat_mat": sub_mat, "top_scores": top_scores,
         "h2h_list": h2h_list, "h2h_summary": h2h_summary,
     }
 
@@ -780,36 +783,22 @@ def render_dark_multi_table(rows: list[dict]) -> str:
     for r in rows:
         ev = r["EV"]
         ev_cls = "ev-pill-pos" if ev.startswith("+") else ("ev-pill-neg" if ev.startswith("-") else "ev-pill-na")
-        trs.append(
-            f"<tr><td><b>{html.escape(r['Mercado'])}</b></td>"
-            f"<td>{html.escape(r['Modelo'])}</td>"
-            f"<td>{html.escape(r['Cuota'])}</td>"
-            f"<td><span class='{ev_cls}'>{html.escape(ev)}</span></td>"
-            f"<td>{html.escape(r['Stake'])}</td></tr>"
-        )
-    return (
-        '<div class="dark-tbl-wrap"><table class="dark-tbl">'
-        "<thead><tr><th>Mercado</th><th>Modelo</th><th>Cuota</th><th>EV</th><th>Stake 0.25K</th></tr></thead>"
-        f"<tbody>{''.join(trs)}</tbody></table></div>"
-    )
+        trs.append(f"<tr><td><b>{html.escape(r['Mercado'])}</b></td><td>{html.escape(r['Modelo'])}</td><td>{html.escape(r['Cuota'])}</td><td><span class='{ev_cls}'>{html.escape(ev)}</span></td><td>{html.escape(r['Stake'])}</td></tr>")
+    return '<div class="dark-tbl-wrap"><table class="dark-tbl"><thead><tr><th>Mercado</th><th>Modelo</th><th>Cuota</th><th>EV</th><th>Stake 0.25K</th></tr></thead><tbody>' + "".join(trs) + "</tbody></table></div>"
 
 
-def render_dark_heatmap(mat_pct: np.ndarray, home_name: str, away_name: str) -> str:
+def render_dark_heatmap(mat_pct: np.ndarray) -> str:
     max_v = max(float(np.max(mat_pct)), 1.0)
-    hdr = "".join(f"<th>{html.escape(away_name[:10])} {j}</th>" for j in range(5))
+    hdr = "".join(f"<th>Visita {j}</th>" for j in range(5))
     body = []
     for i in range(5):
-        tds = [f"<th>{html.escape(home_name[:10])} {i}</th>"]
+        tds = [f"<th>Local {i}</th>"]
         for j in range(5):
             val = float(mat_pct[i, j])
             alpha = 0.08 + 0.55 * (val / max_v)
             tds.append(f"<td style='background:rgba(22,224,136,{alpha:.2f});'>{val:.1f}%</td>")
         body.append(f"<tr>{''.join(tds)}</tr>")
-    return (
-        '<div class="dark-tbl-wrap"><table class="heat-tbl">'
-        f"<thead><tr><th>Local \\ Visita</th>{hdr}</tr></thead>"
-        f"<tbody>{''.join(body)}</tbody></table></div>"
-    )
+    return '<div class="dark-tbl-wrap"><table class="heat-tbl"><thead><tr><th>Local \\ Visita</th>' + hdr + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>"
 
 
 def evaluate_pick_hit(pick_label: str, hg: int, ag: int) -> bool | None:
@@ -839,12 +828,6 @@ def compute_audit(evaluated: list[dict]) -> dict:
     return {"n": len(evaluated), "brier": float(np.mean((probs - hits) ** 2)), "hit_pct": float(np.mean(hits) * 100.0), "roi_pct": roi, "clv_pct": float(np.mean(clvs)) if clvs else None}
 
 
-def render_form_pills(letters: list[str]) -> str:
-    if not letters: return '<span class="fp-n">Sin historial</span>'
-    cls_map = {"G": "fp-g", "E": "fp-e", "P": "fp-p"}
-    return '<div class="form-pills">' + "".join(f'<span class="{cls_map[c]}">{c}</span>' for c in letters) + "</div>"
-
-
 def render_badges(tags: list[str]) -> str:
     out = []
     for t in tags:
@@ -855,10 +838,7 @@ def render_badges(tags: list[str]) -> str:
 
 
 def main() -> None:
-    for k, v in [
-        ("selected_leagues", DEFAULT_LEAGUES.copy()), ("selected_day_idx", 1),
-        ("only_live", False), ("active_match_key", None), ("odds_overrides", {}),
-    ]:
+    for k, v in [("selected_leagues", DEFAULT_LEAGUES.copy()), ("selected_day_idx", 1), ("only_live", False), ("active_match_key", None), ("odds_overrides", {})]:
         if k not in st.session_state: st.session_state[k] = v
 
     with st.sidebar:
@@ -868,9 +848,13 @@ def main() -> None:
         inj_h = st.slider("Bajas Local (%)", 0, 35, 0, 5) / 100.0
         inj_a = st.slider("Bajas Visita (%)", 0, 35, 0, 5) / 100.0
         weather = st.selectbox("Clima", ["Normal", "Calor intenso", "Lluvia fuerte / Viento"])
-        uploaded_odds = st.file_uploader("Cuotas reales (CSV / JSON)", type=["csv", "json"])
+        st.markdown("**Cuotas reales (opcional)**")
+        st.download_button("⬇ Plantilla cuotas.csv", "home,away,odds_1,odds_x,odds_2,odds_over_25,odds_under_25,odds_btts,line_ou,line_ah\nBraga,Acad. Viseu,1.65,3.80,5.20,1.90,1.90,1.85,2.5,-0.75\n", "cuotas_plantilla.csv", "text/csv", use_container_width=True)
+        uploaded_odds = st.file_uploader("Subir cuotas (CSV / JSON)", type=["csv", "json"], label_visibility="collapsed")
         file_odds_map = parse_uploaded_odds(uploaded_odds)
-        uploaded_hist = st.file_uploader("Historial H2H propio (CSV / JSON)", type=["csv", "json"])
+        st.markdown("**Historial H2H propio (opcional)**")
+        st.download_button("⬇ Plantilla historial.csv", "date,home,away,home_goals,away_goals,league\n2025-02-10,Braga,Acad. Viseu,2,0,Primeira Liga\n", "historial_plantilla.csv", "text/csv", use_container_width=True)
+        uploaded_hist = st.file_uploader("Subir historial (CSV / JSON)", type=["csv", "json"], label_visibility="collapsed")
         df_custom_hist = parse_uploaded_history(uploaded_hist)
         if st.button("🔄 Actualizar datos", use_container_width=True):
             st.cache_data.clear()
@@ -878,16 +862,10 @@ def main() -> None:
         st.multiselect("Ligas y copas", list(ALL_COMPETITIONS.keys()), key="selected_leagues", format_func=lambda c: ALL_COMPETITIONS[c][0])
 
     st.markdown(
-        """
-        <div class="top-brand-bar">
-            <div>
-                <div class="brand-main">BULLET.io</div>
-                <div class="brand-sub">LOCAL VS VISITA · 1X2 · H2H · HÁNDICAP · GOLES O/U · CÓRNER/TARJETAS (EST.)</div>
-                <div class="brand-formula"><span>Selección:</span> Prioriza EV real o mercado de 1 opción con mayor ventaja calibrada.</div>
-            </div>
-            <div class="right-status-pill">⚡ Gratis · Tema Oscuro</div>
-        </div>
-        """,
+        '<div class="top-brand-bar"><div><div class="brand-main">BULLET.io</div>'
+        '<div class="brand-sub">LOCAL VS VISITA · 1X2 · H2H · HÁNDICAP · GOLES O/U · CÓRNER/TARJETAS (EST.)</div>'
+        '<div class="brand-formula"><span>Deduplicado:</span> Fusiona nombres equivalentes y muestra marcadores exactos (Local vs Visita).</div></div>'
+        '<div class="right-status-pill">⚡ Gratis · Tema Oscuro</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -946,9 +924,9 @@ def main() -> None:
             a_n = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
             comp_title = m.get("competition", {}).get("name") or ALL_COMPETITIONS.get(comp_code, (comp_code, ""))[0]
             if search_q and search_q not in h_n.lower() and search_q not in a_n.lower() and search_q not in comp_title.lower(): continue
-            key = f"{h_n.lower()}_{a_n.lower()}_{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
-            if key in seen: continue
-            seen.add(key)
+            dedup_key = f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
+            if dedup_key in seen: continue
+            seen.add(dedup_key)
             day_matches.append(m)
 
         grouped: dict[str, list[dict]] = {}
@@ -961,8 +939,8 @@ def main() -> None:
                 df_hist, sources = fetch_finished_by_comp_with_meta(comp_code, api_token)
                 is_cup = comp_code in CUP_CODES
                 for m in ms:
-                    h_n = m.get("homeTeam", {}).get("shortName") or m.get("homeTeam", {}).get("name") or "Local"
-                    a_n = m.get("awayTeam", {}).get("shortName") or m.get("awayTeam", {}).get("name") or "Visita"
+                    h_n = m.get("homeTeam", {}).get("name") or m.get("homeTeam", {}).get("shortName") or "Local"
+                    a_n = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or "Visita"
                     status = str(m.get("status") or "TIMED").upper()
                     local_dt = parse_local_dt(m.get("utcDate", ""))
                     ft = m.get("score", {}).get("fullTime", {})
@@ -970,8 +948,8 @@ def main() -> None:
                     elapsed = ((now_local - local_dt).total_seconds() / 60.0) if local_dt else 0.0
                     is_fin = any(k in status for k in ("FINISHED", "FT", "FINAL")) or (elapsed >= 1.0 and (hg_v + ag_v) > 0 and status not in ("TIMED", "SCHEDULED"))
                     is_live_m = (not is_fin) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed < 120.0 and (hg_v + ag_v) > 0))
-                    m_key = f"{m.get('id', '')}_{h_n}_{a_n}"
-                    odds_rec = dict(file_odds_map.get(f"{h_n.lower()}__{a_n.lower()}", {}))
+                    m_key = f"{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{local_dt.strftime('%Y-%m-%d') if local_dt else ''}"
+                    odds_rec = dict(file_odds_map.get(f"{h_n.lower()}__{a_n.lower()}") or file_odds_map.get(f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}") or {})
                     odds_rec.update(st.session_state.odds_overrides.get(m_key, {}))
 
                     h2h = fetch_h2h_last_5(h_n, a_n, df_hist, df_custom_hist)
@@ -1003,8 +981,7 @@ def main() -> None:
         if sel is None:
             st.markdown('<div class="empty-stage"><div class="empty-bolt">⚡</div><div style="font-size:15px;font-weight:700;color:#cbd5e1;">Selecciona un partido para ver análisis integral</div><div style="font-size:12px;margin-top:6px;">Local vs Visita, cuotas reales, H2H, hándicap, goles O/U y mapa de marcadores.</div></div>', unsafe_allow_html=True)
         else:
-            p = sel["pred"]
-            o_rec = sel["odds_rec"]
+            p, o_rec = sel["pred"], sel["odds_rec"]
             st.markdown('<div class="panel-box">', unsafe_allow_html=True)
             st.markdown(render_badges(p["tags"]), unsafe_allow_html=True)
             st.markdown(f'<div style="font-size:20px;font-weight:900;color:#fff;">{html.escape(sel["h"])} vs {html.escape(sel["a"])} <span style="font-size:13px;color:#94a3b8;">({html.escape(sel["time_lbl"])})</span></div>', unsafe_allow_html=True)
@@ -1016,7 +993,6 @@ def main() -> None:
                 unsafe_allow_html=True,
             )
 
-            # Tarjetas separadas: Local y todas sus estadísticas | Visitante y todas sus estadísticas
             h_f_txt = "".join(sel["h_form"]) if sel["h_form"] else "Sin datos"
             a_f_txt = "".join(sel["a_form"]) if sel["a_form"] else "Sin datos"
             st.markdown(
@@ -1038,9 +1014,8 @@ def main() -> None:
             )
 
             o1, ox, o2 = p["cur_1x2"]
-            c1, cx, c2 = p["close_1x2"]
-            open_1_val = o_rec.get("open_1")
-            open_1_txt = f"{open_1_val:.2f}" if open_1_val else "—"
+            c1, _, _ = p["close_1x2"]
+            open_1_txt = f"{o_rec.get('open_1'):.2f}" if o_rec.get("open_1") else "—"
             close_1_txt = f"{c1:.2f}" if c1 else "—"
             cur_1x2_txt = f"{o1:.2f} / {ox:.2f} / {o2:.2f}" if p["has_real_1x2"] else "SIN CUOTA"
             nv_txt = f"{p['nv_1x2'][0]*100:.0f}% / {p['nv_1x2'][1]*100:.0f}% / {p['nv_1x2'][2]*100:.0f}%" if p["nv_1x2"] else "Sin cuota real"
@@ -1080,11 +1055,7 @@ def main() -> None:
                     is_best = idx_c == p["best_idx"]
                     nv_card_txt = f"{c['p_novig']*100:.1f}%" if c["p_novig"] else "N/D"
                     od_card_txt = f"{c['odds']:.2f}" if c["odds"] else "—"
-                    if c["ev"] is None:
-                        ev_html = '<span class="ev-pill-na">SIN CUOTA REAL</span>'
-                    else:
-                        ev_cls = "ev-pill-pos" if c["ev"] >= 0 else "ev-pill-neg"
-                        ev_html = f'<span class="{ev_cls}">{c["ev"]*100:+.1f}%</span>'
+                    ev_html = '<span class="ev-pill-na">SIN CUOTA REAL</span>' if c["ev"] is None else f'<span class="{"ev-pill-pos" if c["ev"] >= 0 else "ev-pill-neg"}">{c["ev"]*100:+.1f}%</span>'
                     st.markdown(
                         f'<div class="val-card{" best-val" if is_best else ""}">'
                         f'{"<div class=best-tag>MAYOR PROB. 1X2</div>" if is_best else ""}'
@@ -1100,21 +1071,17 @@ def main() -> None:
             h2h_meta = f"Promedio goles: {h2h_sum['avg_goals']:.2f} · BTTS: {h2h_sum['btts_pct']:.0f}%" if h2h_sum["avg_goals"] is not None else "Sin cruces previos en base"
             st.markdown(f"**Historial H2H directo ({h2h_sum['n']} partidos — {h2h_meta})**")
             if p["h2h_list"]:
-                rows_html = "".join(
-                    f'<div class="h2h-row"><span>{html.escape(it["date"] or "—")}</span>'
-                    f'<span><b>{html.escape(it["home"])} {it["home_goals"]} - {it["away_goals"]} {html.escape(it["away"])}</b></span></div>'
-                    for it in p["h2h_list"]
-                )
+                rows_html = "".join(f'<div class="h2h-row"><span>{html.escape(it["date"] or "—")}</span><span><b>{html.escape(it["home"])} {it["home_goals"]} - {it["away_goals"]} {html.escape(it["away"])}</b></span></div>' for it in p["h2h_list"])
                 st.markdown(f'<div class="form-card">{rows_html}</div>', unsafe_allow_html=True)
             else:
-                st.caption("Sin enfrentamientos directos cargados para este cruce (puedes subir CSV/JSON en la barra lateral).")
+                st.caption("Sin enfrentamientos directos cargados para este cruce (usa la plantilla CSV en la barra lateral).")
 
             st.markdown("**Tabla multi-mercado (1X2, Hándicap, Goles O/U, BTTS, Córners/Tarjetas est.)**")
             st.markdown(render_dark_multi_table(p["multi_rows"]), unsafe_allow_html=True)
 
             top_txt = " · ".join(f"<b>{sc}</b> ({pr:.1f}%)" for pr, sc in p["top_scores"])
-            st.markdown(f"**Mapa de marcadores exactos (Local vs Visita) — Top 3: {top_txt}**", unsafe_allow_html=True)
-            st.markdown(render_dark_heatmap(p["heat_mat"], sel["h"], sel["a"]), unsafe_allow_html=True)
+            st.markdown(f"**Marcadores exactos probables — Top 3: {top_txt}**", unsafe_allow_html=True)
+            st.markdown(render_dark_heatmap(p["heat_mat"]), unsafe_allow_html=True)
 
             od_badge = f"Cuota {p['pick_odds']:.2f}" if p["pick_odds"] else "Sin cuota real"
             warn_html = f'<span class="warn-badge">{html.escape(p["ratings"].warning)}</span>' if p["ratings"].warning else ""
