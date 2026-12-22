@@ -4,6 +4,7 @@ import html
 import io
 import json
 import time
+import unicodedata
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -187,22 +188,6 @@ FD_BASE_URL = "https://api.football-data.org/v4"
 ESPN_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 THESPORTSDB_FREE_URL = "https://www.thesportsdb.com/api/v1/json/123"
 
-TEAM_ALIASES = {
-    "sporting cp": "sporting_lisboa",
-    "sporting clube de portugal": "sporting_lisboa",
-    "sporting lisbon": "sporting_lisboa",
-    "sporting": "sporting_lisboa",
-    "gd estoril praia": "estoril",
-    "estoril praia": "estoril",
-    "estoril": "estoril",
-    "sporting clube de braga": "braga",
-    "sc braga": "braga",
-    "braga": "braga",
-    "academico de viseu fc": "acad_viseu",
-    "academico viseu": "acad_viseu",
-    "acad. viseu": "acad_viseu",
-}
-
 
 @dataclass(frozen=True)
 class MatchRatings:
@@ -211,6 +196,31 @@ class MatchRatings:
     obs_count: int
     confidence: float
     warning: str | None
+
+
+def strip_accents(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
+def canonical_team_key(name: str) -> str:
+    s = strip_accents(name)
+    for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]:
+        s = s.replace(ch, " ")
+    s = " ".join(s.split())
+    if "braga" in s:
+        return "braga"
+    if "viseu" in s or "academico" in s or "acad" in s:
+        return "acad_viseu"
+    if "estoril" in s:
+        return "estoril"
+    if "sporting" in s and ("lisboa" in s or "lisbon" in s or "portugal" in s or "cp" in s.split() or s == "sporting"):
+        return "sporting_lisboa"
+    stop = {"fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "gd", "club", "futbol", "football", "deportivo", "real", "atletico", "women", "u21", "the", "de", "del", "la", "las", "los"}
+    toks = [w for w in s.split() if w not in stop and len(w) >= 3]
+    if toks:
+        return "_".join(toks[:2])
+    return "".join(ch for ch in s if ch.isalnum())[:8]
 
 
 def get_secret_or_default(key_name: str, default: str = "") -> str:
@@ -240,54 +250,16 @@ def local_hm_to_utc_iso(date_iso: str, hm: str) -> str:
         return f"{date_iso}T20:00:00Z"
 
 
-def normalize_team_tokens(name: str) -> set[str]:
-    stop = {
-        "fc", "cf", "fk", "sc", "cd", "ud", "ac", "as", "afc", "ssc", "vfb", "sv", "rb", "rc",
-        "sd", "ca", "club", "futbol", "fútbol", "football", "deportivo", "real", "atletico",
-        "atlético", "sporting", "cp", "women", "w", "fem", "femenino", "the", "de", "del",
-        "la", "las", "los", "united", "city", "praia", "viseu", "academico", "académico", "acad",
-    }
-    cleaned = (
-        name.lower()
-        .replace("ä", "a").replace("ö", "o").replace("ü", "u")
-        .replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u")
-        .replace("ø", "o").replace("å", "a").replace("æ", "ae")
-    )
-    for ch in ["-", "/", ".", ",", "'", "’", "(", ")"]:
-        cleaned = cleaned.replace(ch, " ")
-    toks = {w.strip() for w in cleaned.split() if len(w.strip()) >= 3 and w.strip() not in stop}
-    return toks or ({cleaned.strip()} if len(cleaned.strip()) >= 3 else set())
-
-
-def canonical_team_key(name: str) -> str:
-    cleaned = (
-        name.lower()
-        .replace("á", "a").replace("é", "e").replace("í", "i")
-        .replace("ó", "o").replace("ú", "u").strip()
-    )
-    if cleaned in TEAM_ALIASES:
-        return TEAM_ALIASES[cleaned]
-    for k, v in TEAM_ALIASES.items():
-        if k in cleaned and ("sporting" in cleaned or "estoril" in cleaned or "braga" in cleaned or "viseu" in cleaned):
-            return v
-    toks = sorted(normalize_team_tokens(name))
-    if toks:
-        return toks[0][:6]
-    return "".join(ch for ch in cleaned if ch.isalnum())[:6]
-
-
 def teams_match_loosely(a: str, b: str) -> bool:
-    al, bl = a.lower().strip(), b.lower().strip()
-    if not al or not bl:
-        return False
-    if al == bl or al in bl or bl in al:
+    ka, kb = canonical_team_key(a), canonical_team_key(b)
+    if ka and kb and (ka == kb or ka in kb or kb in ka):
         return True
-    ta, tb = normalize_team_tokens(a), normalize_team_tokens(b)
-    return bool(ta & tb) or any(len(x) >= 4 and len(y) >= 4 and (x in y or y in x) for x in ta for y in tb)
+    sa, sb = strip_accents(a), strip_accents(b)
+    return bool(sa and sb and (sa in sb or sb in sa))
 
 
 def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
-    lbl = f"{league_raw} {country_raw}".lower()
+    lbl = strip_accents(f"{league_raw} {country_raw}")
     if "premier league" in lbl and "women" not in lbl: return "PL"
     if "la liga" in lbl or "laliga" in lbl or "primera division" in lbl: return "SD" if ("hypermotion" in lbl or "segunda" in lbl) else "PD"
     if "bundesliga" in lbl and "2" not in lbl: return "BL1"
@@ -299,9 +271,9 @@ def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
     if "league one" in lbl: return "ENG_L1"
     if "eredivisie" in lbl: return "DED"
     if "primeira liga" in lbl or "liga portugal" in lbl: return "PPL"
-    if "brasileirao" in lbl or "brasileirão" in lbl: return "BSA"
+    if "brasileirao" in lbl: return "BSA"
     if "liga mx" in lbl and ("women" in lbl or "femenil" in lbl): return "MX_W"
-    if "turkish cup" in lbl or "turkiye kupasi" in lbl or "türkiye kupası" in lbl: return "TUR_CUP"
+    if "turkish cup" in lbl or "turkiye kupasi" in lbl: return "TUR_CUP"
     if "champions league" in lbl and ("women" in lbl or "uwcl" in lbl): return "UWCL"
     if "champions league" in lbl or "uefa champions" in lbl: return "CL"
     if "copa del rey" in lbl: return "CDR"
@@ -311,7 +283,7 @@ def _infer_comp_code(league_raw: str, country_raw: str = "") -> str | None:
     if "coppa italia" in lbl: return "CIT"
     if "coupe de france" in lbl: return "CDF"
     if "knvb" in lbl or "dutch cup" in lbl: return "KNVB"
-    if "taca" in lbl or "taça" in lbl: return "TACA"
+    if "taca" in lbl: return "TACA"
     return None
 
 
@@ -371,7 +343,6 @@ def parse_uploaded_odds(uploaded_file) -> dict[str, dict]:
                 "line_ou": float(r["line_ou"]) if "line_ou" in r and pd.notna(r["line_ou"]) else 2.5,
                 "line_ah": float(r["line_ah"]) if "line_ah" in r and pd.notna(r["line_ah"]) else -0.5,
             }
-            out[f"{h.lower()}__{a.lower()}"] = rec
             out[f"{canonical_team_key(h)}__{canonical_team_key(a)}"] = rec
         return out
     except Exception:
@@ -519,8 +490,8 @@ def fetch_free_extra_matches(comp_codes: tuple[str, ...], date_list: tuple[str, 
                         a_n = away_c.get("team", {}).get("shortDisplayName") or away_c.get("team", {}).get("displayName", "Visita")
                         utc_dt = ev.get("date", "")
                         local_dt = parse_local_dt(utc_dt)
-                        hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else utc_dt[:10]
-                        key = f"{code}_{canonical_team_key(h_n)}_{canonical_team_key(a_n)}_{hour_bucket}"
+                        d_key = local_dt.strftime("%Y-%m-%d") if local_dt else utc_dt[:10]
+                        key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
                         if key in seen: continue
                         seen.add(key)
                         st_name = (comps[0].get("status", {}).get("type", {}).get("name") or "").upper()
@@ -864,6 +835,14 @@ def render_badges(tags: list[str]) -> str:
     return f'<div class="badges-row">{"".join(out)}</div>'
 
 
+def _match_richness(m: dict) -> tuple[int, int]:
+    h_n = m.get("homeTeam", {}).get("name") or ""
+    a_n = m.get("awayTeam", {}).get("name") or ""
+    st = str(m.get("status") or "").upper()
+    live_score = 1 if st in ("IN_PLAY", "PAUSED", "FINISHED") else 0
+    return (live_score, len(h_n) + len(a_n))
+
+
 def main() -> None:
     for k, v in [("selected_leagues", DEFAULT_LEAGUES.copy()), ("selected_day_idx", 1), ("only_live", False), ("active_match_key", None), ("odds_overrides", {})]:
         if k not in st.session_state: st.session_state[k] = v
@@ -891,7 +870,7 @@ def main() -> None:
     st.markdown(
         '<div class="top-brand-bar"><div><div class="brand-main">BULLET.io</div>'
         '<div class="brand-sub">LOCAL VS VISITA · 1X2 · H2H · HÁNDICAP · GOLES O/U · CÓRNER/TARJETAS (EST.)</div>'
-        '<div class="brand-formula"><span>Deduplicado:</span> Fusiona alias de equipos y franja horaria para evitar duplicados.</div></div>'
+        '<div class="brand-formula"><span>Deduplicado estricto:</span> Fusiona partidos repetidos entre fuentes sin importar liga o hora.</div></div>'
         '<div class="right-status-pill">⚡ Gratis · Tema Oscuro</div></div>',
         unsafe_allow_html=True,
     )
@@ -937,7 +916,8 @@ def main() -> None:
         search_q = c_l2.text_input("Buscar", placeholder="Equipo o liga...", label_visibility="collapsed").strip().lower()
         st.markdown("</div>", unsafe_allow_html=True)
 
-        seen, day_matches, dup_removed = set(), [], 0
+        best_by_key: dict[str, dict] = {}
+        dup_removed = 0
         for m in all_matches:
             comp_code = m.get("competition", {}).get("code") or "OTRO"
             if st.session_state.selected_leagues and comp_code not in st.session_state.selected_leagues and comp_code != "OTRO":
@@ -951,14 +931,16 @@ def main() -> None:
             a_n = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or ""
             comp_title = m.get("competition", {}).get("name") or ALL_COMPETITIONS.get(comp_code, (comp_code, ""))[0]
             if search_q and search_q not in h_n.lower() and search_q not in a_n.lower() and search_q not in comp_title.lower(): continue
-            hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else ""
-            dedup_key = f"{comp_code}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{hour_bucket}"
-            if dedup_key in seen:
+            d_key = local_dt.strftime("%Y-%m-%d") if local_dt else chosen_date.isoformat()
+            dedup_key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
+            if dedup_key in best_by_key:
                 dup_removed += 1
-                continue
-            seen.add(dedup_key)
-            day_matches.append(m)
+                if _match_richness(m) > _match_richness(best_by_key[dedup_key]):
+                    best_by_key[dedup_key] = m
+            else:
+                best_by_key[dedup_key] = m
 
+        day_matches = list(best_by_key.values())
         with st.sidebar:
             st.caption(f"Duplicados fusionados: {dup_removed}")
 
@@ -976,14 +958,14 @@ def main() -> None:
                     a_n = m.get("awayTeam", {}).get("name") or m.get("awayTeam", {}).get("shortName") or "Visita"
                     status = str(m.get("status") or "TIMED").upper()
                     local_dt = parse_local_dt(m.get("utcDate", ""))
+                    d_key = local_dt.strftime("%Y-%m-%d") if local_dt else chosen_date.isoformat()
                     ft = m.get("score", {}).get("fullTime", {})
                     hg_v, ag_v = int(ft.get("home") or 0), int(ft.get("away") or 0)
                     elapsed = ((now_local - local_dt).total_seconds() / 60.0) if local_dt else 0.0
                     is_fin = any(k in status for k in ("FINISHED", "FT", "FINAL")) or (elapsed >= 1.0 and (hg_v + ag_v) > 0 and status not in ("TIMED", "SCHEDULED"))
                     is_live_m = (not is_fin) and (status in ("IN_PLAY", "PAUSED") or (0.0 < elapsed < 120.0 and (hg_v + ag_v) > 0))
-                    hour_bucket = local_dt.strftime("%Y-%m-%d_%H") if local_dt else ""
-                    m_key = f"{comp_code}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}__{hour_bucket}"
-                    odds_rec = dict(file_odds_map.get(f"{h_n.lower()}__{a_n.lower()}") or file_odds_map.get(f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}") or {})
+                    m_key = f"{d_key}__{canonical_team_key(h_n)}__{canonical_team_key(a_n)}"
+                    odds_rec = dict(file_odds_map.get(f"{canonical_team_key(h_n)}__{canonical_team_key(a_n)}") or {})
                     odds_rec.update(st.session_state.odds_overrides.get(m_key, {}))
 
                     h2h = fetch_h2h_last_5(h_n, a_n, df_hist, df_custom_hist)
@@ -1009,6 +991,13 @@ def main() -> None:
                     if st.button(f"{time_lbl} • {h_n} vs {a_n}", key=f"l_{m_key}", use_container_width=True, type="primary" if st.session_state.active_match_key == m_key else "secondary"):
                         st.session_state.active_match_key = m_key
                         st.rerun()
+
+        # Filtro final de seguridad contra duplicados entre grupos de liga
+        dedup_entries_map: dict[str, dict] = {}
+        for item in analyzed_entries:
+            if item["key"] not in dedup_entries_map:
+                dedup_entries_map[item["key"]] = item
+        analyzed_entries = list(dedup_entries_map.values())
 
     with right_col:
         sel = next((e for e in analyzed_entries if e["key"] == st.session_state.active_match_key), None)
