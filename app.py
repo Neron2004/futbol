@@ -13,7 +13,7 @@ from scipy.stats import poisson
 import streamlit as st
 
 st.set_page_config(
-    page_title="BULLET.io — Cuotas Reales, Poisson & Auditoría",
+    page_title="BULLET.io — Análisis Integral (1X2, H2H, Hándicap, Goles, Córners, Tarjetas)",
     page_icon="⚡",
     layout="wide",
 )
@@ -102,6 +102,7 @@ st.markdown(
     .feat-team { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #f8fafc; margin-bottom: 5px; }
     .feat-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #38bdf8; font-weight: 700; margin-top: 8px; padding-top: 6px; border-top: 1px solid #172438; }
     .alert-banner { background: #0d2219; border: 1px solid #166534; border-left: 4px solid #16e088; border-radius: 10px; padding: 9px 12px; margin-bottom: 8px; font-size: 12px; color: #dcfce7; }
+    .h2h-row { display: flex; justify-content: space-between; font-size: 12px; padding: 5px 0; border-bottom: 1px solid #17263b; color: #cbd5e1; }
     div[data-testid="stButton"] > button[kind="secondary"] { background-color: #0e1726 !important; color: #cbd5e1 !important; border: 1px solid #1e2e47 !important; border-radius: 10px !important; font-weight: 700 !important; font-size: 12px !important; }
     div[data-testid="stButton"] > button[kind="primary"] { background-color: #16e088 !important; color: #05110b !important; border: 1px solid #4ade80 !important; border-radius: 10px !important; font-weight: 800 !important; font-size: 12px !important; }
     </style>
@@ -316,7 +317,10 @@ def parse_uploaded_odds(uploaded_file) -> dict[str, dict]:
                 "close_x": f_or_none(["close_x", "cx"]),
                 "close_2": f_or_none(["close_2", "c2"]),
                 "odds_over_25": f_or_none(["odds_over_25", "over_25", "o25"]),
+                "odds_under_25": f_or_none(["odds_under_25", "under_25", "u25"]),
                 "odds_btts": f_or_none(["odds_btts", "btts_yes", "btts"]),
+                "line_ou": float(r["line_ou"]) if "line_ou" in r and pd.notna(r["line_ou"]) else 2.5,
+                "line_ah": float(r["line_ah"]) if "line_ah" in r and pd.notna(r["line_ah"]) else -0.5,
             }
         return out
     except Exception:
@@ -591,13 +595,7 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_c
 
 def compute_ratings(df: pd.DataFrame, home_team: str, away_team: str, is_cup: bool, inj_h: float, inj_a: float, weather: str) -> MatchRatings:
     if df is None or len(df) < 10:
-        return MatchRatings(
-            1.15 if is_cup else 1.25,
-            1.15 if is_cup else 1.05,
-            0,
-            0.15,
-            "DATOS LIMITADOS: historial neutral",
-        )
+        return MatchRatings(1.15 if is_cup else 1.25, 1.15 if is_cup else 1.05, 0, 0.15, "DATOS LIMITADOS")
     df_s = df.sort_values("date").reset_index(drop=True) if "date" in df.columns else df.copy()
     n = len(df_s)
     w = np.array([0.965 ** (n - 1 - i) for i in range(n)], dtype=float)
@@ -678,8 +676,22 @@ def analyze_match_poisson(
 
     p_home, p_draw, p_away = float(np.tril(mat, -1).sum()), float(np.trace(mat)), float(np.triu(mat, 1).sum())
     tot_g = np.add.outer(r, r)
+    line_ou = float(odds_rec.get("line_ou") or 2.5)
+    p_over_line = float(mat[tot_g > line_ou].sum())
+    p_under_line = float(mat[tot_g < line_ou].sum())
     p_over_25 = float(mat[tot_g > 2.5].sum())
+    p_under_25 = float(mat[tot_g < 2.5].sum())
     p_btts = float(np.clip((1.0 - float(np.sum(mat[0, :]))) * (1.0 - float(np.sum(mat[:, 0]))), 0.08, 0.90))
+
+    # Hándicap asiático sobre Local (ej. -0.5, -1.5, +0.5, +1.5)
+    line_ah = float(odds_rec.get("line_ah") or -0.5)
+    diff_g = np.subtract.outer(r, r)
+    p_ah_home = float(mat[(diff_g + line_ah) > 0].sum())
+    p_ah_away = float(mat[(diff_g + line_ah) < 0].sum())
+
+    # Estimación orientativa de córners y tarjetas (sin API gratuita de eventos -> claramente etiquetada)
+    exp_corners = float(np.clip(7.6 + 1.15 * (lam_h + lam_a) + (0.6 if weather == "Lluvia fuerte / Viento" else 0.0), 7.5, 13.5))
+    exp_cards = float(np.clip(3.7 + (0.75 if is_cup else 0.0) + 0.25 * (inj_h + inj_a) * 10.0, 2.8, 6.8))
 
     cur_1x2 = [odds_rec.get("odds_1"), odds_rec.get("odds_x"), odds_rec.get("odds_2")]
     open_1x2 = [odds_rec.get("open_1"), odds_rec.get("open_x"), odds_rec.get("open_2")]
@@ -687,7 +699,7 @@ def analyze_match_poisson(
     nv_1x2 = no_vig_probs(cur_1x2)
     has_real_1x2 = any(o is not None and o > 1.0 for o in cur_1x2)
 
-    labels_1x2 = [f"{home_team} (L)", "Empate (E)", f"{away_team} (V)"]
+    labels_1x2 = [f"{home_team} (1)", "Empate (X)", f"{away_team} (2)"]
     probs_1x2 = [p_home, p_draw, p_away]
     cards = []
     for idx_i, (lbl, p_mod, od) in enumerate(zip(labels_1x2, probs_1x2, cur_1x2)):
@@ -697,34 +709,54 @@ def analyze_match_poisson(
         stake = kelly_quarter_capped(p_mod, od) if (has_od and ev is not None and ev > 0) else 0.0
         cards.append({"label": lbl, "p_model": p_mod, "p_novig": p_nv, "odds": od if has_od else None, "ev": ev, "stake_pct": stake * 100.0})
 
-    candidates = [0, 1, 2]
-    if ratings.warning is not None and max(p_home, p_away) >= (p_draw - 0.04):
-        candidates = [0, 2]
-    best_idx = max(candidates, key=lambda i: probs_1x2[i])
-    best_card = cards[best_idx]
+    # Selección multi-mercado real (evita clonar 1X en todos los partidos)
+    market_options = [
+        {"label": f"{home_team} (1)", "market": "1X2", "prob": p_home, "odds": cur_1x2[0], "idx_1x2": 0},
+        {"label": "Empate (X)", "market": "1X2", "prob": p_draw, "odds": cur_1x2[1], "idx_1x2": 1},
+        {"label": f"{away_team} (2)", "market": "1X2", "prob": p_away, "odds": cur_1x2[2], "idx_1x2": 2},
+        {"label": f"1X ({home_team} o Empate)", "market": "Doble Op.", "prob": p_home + p_draw, "odds": None, "idx_1x2": 0},
+        {"label": f"X2 (Empate o {away_team})", "market": "Doble Op.", "prob": p_away + p_draw, "odds": None, "idx_1x2": 2},
+        {"label": f"Más {line_ou:.1f} Goles", "market": "Goles O/U", "prob": p_over_line, "odds": odds_rec.get("odds_over_25"), "idx_1x2": None},
+        {"label": f"Menos {line_ou:.1f} Goles", "market": "Goles O/U", "prob": p_under_line, "odds": odds_rec.get("odds_under_25"), "idx_1x2": None},
+        {"label": "BTTS Sí", "market": "Ambos Anotan", "prob": p_btts, "odds": odds_rec.get("odds_btts"), "idx_1x2": None},
+        {"label": f"AH {home_team} {line_ah:+.1f}", "market": "Hándicap", "prob": p_ah_home, "odds": None, "idx_1x2": 0},
+        {"label": f"AH {away_team} {-line_ah:+.1f}", "market": "Hándicap", "prob": p_ah_away, "odds": None, "idx_1x2": 2},
+    ]
+    for opt in market_options:
+        od = opt["odds"]
+        opt["ev"] = ((opt["prob"] * od) - 1.0) if (od is not None and od > 1.0) else None
 
-    if best_card["p_model"] < 0.45 or ratings.warning is not None:
-        if p_home >= p_away:
-            pick_label, pick_market, pick_prob, pick_odds = f"1X ({home_team} o Empate)", "Doble Oportunidad", p_home + p_draw, None
-        else:
-            pick_label, pick_market, pick_prob, pick_odds = f"X2 (Empate o {away_team})", "Doble Oportunidad", p_away + p_draw, None
-        pick_ev, pick_stake = None, 0.0
+    real_ev_opts = [o for o in market_options if o["ev"] is not None and o["ev"] >= 0.03 and o["prob"] >= 0.35]
+    if real_ev_opts:
+        best_opt = max(real_ev_opts, key=lambda o: o["ev"])
     else:
-        pick_label, pick_market, pick_prob = best_card["label"], "Resultado (1X2)", best_card["p_model"]
-        pick_odds, pick_ev, pick_stake = best_card["odds"], best_card["ev"], best_card["stake_pct"]
+        # Sin cuota real con EV>=3%, elegir el mercado con mayor probabilidad calibrada (no siempre 1X)
+        best_opt = max(market_options, key=lambda o: o["prob"])
+
+    pick_label = best_opt["label"]
+    pick_market = best_opt["market"]
+    pick_prob = best_opt["prob"]
+    pick_odds = best_opt["odds"]
+    pick_ev = best_opt["ev"]
+    pick_stake = kelly_quarter_capped(pick_prob, pick_odds) * 100.0 if (pick_odds and pick_ev and pick_ev > 0) else 0.0
+    best_idx = int(np.argmax(probs_1x2))
 
     clv_pct = None
-    if pick_odds and close_1x2[best_idx] and close_1x2[best_idx] > 1.0:
-        clv_pct = ((pick_odds / close_1x2[best_idx]) - 1.0) * 100.0
+    idx_c = best_opt.get("idx_1x2")
+    if pick_odds and idx_c is not None and close_1x2[idx_c] and close_1x2[idx_c] > 1.0:
+        clv_pct = ((pick_odds / close_1x2[idx_c]) - 1.0) * 100.0
 
     multi_rows = [
         {"Mercado": f"{home_team} (1)", "Modelo": f"{p_home*100:.1f}%", "Cuota": f"{cur_1x2[0]:.2f}" if cur_1x2[0] else "—", "EV": f"{((p_home*cur_1x2[0])-1)*100:+.1f}%" if cur_1x2[0] else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_home, cur_1x2[0])*100:.2f}%" if cur_1x2[0] else "—"},
         {"Mercado": "Empate (X)", "Modelo": f"{p_draw*100:.1f}%", "Cuota": f"{cur_1x2[1]:.2f}" if cur_1x2[1] else "—", "EV": f"{((p_draw*cur_1x2[1])-1)*100:+.1f}%" if cur_1x2[1] else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_draw, cur_1x2[1])*100:.2f}%" if cur_1x2[1] else "—"},
         {"Mercado": f"{away_team} (2)", "Modelo": f"{p_away*100:.1f}%", "Cuota": f"{cur_1x2[2]:.2f}" if cur_1x2[2] else "—", "EV": f"{((p_away*cur_1x2[2])-1)*100:+.1f}%" if cur_1x2[2] else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_away, cur_1x2[2])*100:.2f}%" if cur_1x2[2] else "—"},
-        {"Mercado": "1X Doble Op.", "Modelo": f"{(p_home+p_draw)*100:.1f}%", "Cuota": "—", "EV": "N/D", "Stake 0.25K": "—"},
-        {"Mercado": "X2 Doble Op.", "Modelo": f"{(p_away+p_draw)*100:.1f}%", "Cuota": "—", "EV": "N/D", "Stake 0.25K": "—"},
-        {"Mercado": "Más 2.5 Goles", "Modelo": f"{p_over_25*100:.1f}%", "Cuota": f"{odds_rec['odds_over_25']:.2f}" if odds_rec.get("odds_over_25") else "—", "EV": f"{((p_over_25*odds_rec['odds_over_25'])-1)*100:+.1f}%" if odds_rec.get("odds_over_25") else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_over_25, odds_rec.get('odds_over_25'))*100:.2f}%" if odds_rec.get("odds_over_25") else "—"},
+        {"Mercado": f"AH {home_team} {line_ah:+.1f}", "Modelo": f"{p_ah_home*100:.1f}%", "Cuota": "—", "EV": "N/D", "Stake 0.25K": "—"},
+        {"Mercado": f"AH {away_team} {-line_ah:+.1f}", "Modelo": f"{p_ah_away*100:.1f}%", "Cuota": "—", "EV": "N/D", "Stake 0.25K": "—"},
+        {"Mercado": f"Más {line_ou:.1f} Goles", "Modelo": f"{p_over_line*100:.1f}%", "Cuota": f"{odds_rec['odds_over_25']:.2f}" if odds_rec.get("odds_over_25") else "—", "EV": f"{((p_over_line*odds_rec['odds_over_25'])-1)*100:+.1f}%" if odds_rec.get("odds_over_25") else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_over_line, odds_rec.get('odds_over_25'))*100:.2f}%" if odds_rec.get("odds_over_25") else "—"},
+        {"Mercado": f"Menos {line_ou:.1f} Goles", "Modelo": f"{p_under_line*100:.1f}%", "Cuota": f"{odds_rec['odds_under_25']:.2f}" if odds_rec.get("odds_under_25") else "—", "EV": f"{((p_under_line*odds_rec['odds_under_25'])-1)*100:+.1f}%" if odds_rec.get("odds_under_25") else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_under_line, odds_rec.get('odds_under_25'))*100:.2f}%" if odds_rec.get("odds_under_25") else "—"},
         {"Mercado": "BTTS Sí", "Modelo": f"{p_btts*100:.1f}%", "Cuota": f"{odds_rec['odds_btts']:.2f}" if odds_rec.get("odds_btts") else "—", "EV": f"{((p_btts*odds_rec['odds_btts'])-1)*100:+.1f}%" if odds_rec.get("odds_btts") else "N/D", "Stake 0.25K": f"{kelly_quarter_capped(p_btts, odds_rec.get('odds_btts'))*100:.2f}%" if odds_rec.get("odds_btts") else "—"},
+        {"Mercado": "Córners (est. ritmo)", "Modelo": f"~{exp_corners:.1f}", "Cuota": "—", "EV": "EST.", "Stake 0.25K": "—"},
+        {"Mercado": "Tarjetas (est. ritmo)", "Modelo": f"~{exp_cards:.1f}", "Cuota": "—", "EV": "EST.", "Stake 0.25K": "—"},
     ]
 
     tags = []
@@ -739,25 +771,49 @@ def analyze_match_poisson(
         columns=[f"V {j}" for j in range(5)],
     )
 
+    h2h_goals = [int(it["home_goals"]) + int(it["away_goals"]) for it in h2h_list]
+    h2h_btts = [1 for it in h2h_list if int(it["home_goals"]) > 0 and int(it["away_goals"]) > 0]
+    h2h_summary = {
+        "n": len(h2h_list),
+        "avg_goals": float(np.mean(h2h_goals)) if h2h_goals else None,
+        "btts_pct": (len(h2h_btts) / len(h2h_list) * 100.0) if h2h_list else None,
+    }
+
     return {
         "ratings": ratings, "lam_h": lam_h, "lam_a": lam_a, "exp_total": exp_total,
+        "exp_corners": exp_corners, "exp_cards": exp_cards,
         "p_home": p_home, "p_draw": p_draw, "p_away": p_away,
+        "p_over_25": p_over_25, "p_under_25": p_under_25, "p_btts": p_btts,
+        "line_ou": line_ou, "line_ah": line_ah, "p_ah_home": p_ah_home, "p_ah_away": p_ah_away,
         "cards": cards, "best_idx": best_idx, "has_real_1x2": has_real_1x2,
         "open_1x2": open_1x2, "cur_1x2": cur_1x2, "close_1x2": close_1x2, "nv_1x2": nv_1x2,
         "pick_label": pick_label, "pick_market": pick_market, "pick_prob": pick_prob,
         "pick_odds": pick_odds, "pick_ev": pick_ev, "pick_stake": pick_stake, "clv_pct": clv_pct,
-        "tags": tags, "multi_rows": multi_rows, "heat_df": heat_df, "h2h_list": h2h_list,
+        "tags": tags, "multi_rows": multi_rows, "heat_df": heat_df, "h2h_list": h2h_list, "h2h_summary": h2h_summary,
     }
 
 
-def evaluate_pick_hit(pick_label: str, hg: int, ag: int) -> bool:
+def evaluate_pick_hit(pick_label: str, hg: int, ag: int) -> bool | None:
     u = pick_label.upper()
     if u.startswith("1X"): return hg >= ag
     if u.startswith("X2"): return ag >= hg
-    if "(L)" in u: return hg > ag
-    if "(V)" in u: return ag > hg
+    if "(1)" in u or "(L)" in u: return hg > ag
+    if "(2)" in u or "(V)" in u: return ag > hg
     if "EMPATE" in u: return hg == ag
-    return False
+    if "BTTS" in u: return hg > 0 and ag > 0
+    if "MÁS " in u or "MAS " in u:
+        try:
+            ln = float(u.split()[1])
+            return (hg + ag) > ln
+        except Exception:
+            return None
+    if "MENOS " in u:
+        try:
+            ln = float(u.split()[1])
+            return (hg + ag) < ln
+        except Exception:
+            return None
+    return None
 
 
 def compute_audit(evaluated: list[dict]) -> dict:
@@ -813,10 +869,10 @@ def main() -> None:
         <div class="top-brand-bar">
             <div>
                 <div class="brand-main">BULLET.io</div>
-                <div class="brand-sub">CUOTAS REALES · NO-VIG · KELLY 0.25X CAPADO · POISSON DIXON-COLES</div>
-                <div class="brand-formula"><span>Enfoque:</span> Visibilidad directa de mercado, fricción vs. modelo y auditoría sin EV circular.</div>
+                <div class="brand-sub">1X2 · H2H · HÁNDICAP · GOLES O/U · BTTS · CÓRNER/TARJETAS (EST.)</div>
+                <div class="brand-formula"><span>Selección:</span> Mejor EV real o mercado con mayor ventaja calibrada (nunca 1X forzado).</div>
             </div>
-            <div class="right-status-pill">⚡ Gratis · Auditable</div>
+            <div class="right-status-pill">⚡ Gratis · Multi-Mercado</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -913,7 +969,7 @@ def main() -> None:
                     h_form, h_rest = compute_team_form_and_rest(df_hist, h_n, chosen_date.isoformat())
                     a_form, a_rest = compute_team_form_and_rest(df_hist, a_n, chosen_date.isoformat())
                     hit = evaluate_pick_hit(pred["pick_label"], hg_v, ag_v) if is_fin else None
-                    if is_fin:
+                    if is_fin and hit is not None:
                         evaluated_log.append({"prob": pred["pick_prob"], "odds": pred["pick_odds"], "hit": bool(hit), "clv": pred["clv_pct"]})
                         if hit: verified_hits.append({"comp": title, "h": h_n, "a": a_n, "hg": hg_v, "ag": ag_v, "pick": pred["pick_label"], "odds": pred["pick_odds"]})
                     if "VALOR" in pred["tags"]:
@@ -932,43 +988,41 @@ def main() -> None:
     with right_col:
         sel = next((e for e in analyzed_entries if e["key"] == st.session_state.active_match_key), None)
         if sel is None:
-            st.markdown('<div class="empty-stage"><div class="empty-bolt">⚡</div><div style="font-size:15px;font-weight:700;color:#cbd5e1;">Selecciona un partido para ver cuotas reales y modelo</div><div style="font-size:12px;margin-top:6px;">Barra de cuotas visible, tabla multi-mercado con Kelly 0.25x y heatmap Poisson.</div></div>', unsafe_allow_html=True)
+            st.markdown('<div class="empty-stage"><div class="empty-bolt">⚡</div><div style="font-size:15px;font-weight:700;color:#cbd5e1;">Selecciona un partido para ver análisis integral</div><div style="font-size:12px;margin-top:6px;">Cuotas reales, H2H, hándicap, goles O/U, córners/tarjetas (est.) y heatmap Poisson.</div></div>', unsafe_allow_html=True)
         else:
             p = sel["pred"]
             o_rec = sel["odds_rec"]
             st.markdown('<div class="panel-box">', unsafe_allow_html=True)
             st.markdown(render_badges(p["tags"]), unsafe_allow_html=True)
             st.markdown(f'<div style="font-size:20px;font-weight:900;color:#fff;">{html.escape(sel["h"])} vs {html.escape(sel["a"])} <span style="font-size:13px;color:#94a3b8;">({html.escape(sel["time_lbl"])})</span></div>', unsafe_allow_html=True)
-            st.markdown(f'<div class="radiography-box">λ Local <b>{p["lam_h"]:.2f}</b> vs λ Visita <b>{p["lam_a"]:.2f}</b> · xG Total <b>{p["exp_total"]:.2f}</b> · Confianza <b>{p["ratings"].confidence*100:.0f}%</b>{(" · " + html.escape(p["ratings"].warning)) if p["ratings"].warning else ""}.</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="radiography-box">λ Local <b>{p["lam_h"]:.2f}</b> vs λ Visita <b>{p["lam_a"]:.2f}</b> · '
+                f'xG Total <b>{p["exp_total"]:.2f}</b> · Córners est. <b>{p["exp_corners"]:.1f}</b> · '
+                f'Tarjetas est. <b>{p["exp_cards"]:.1f}</b> · Confianza <b>{p["ratings"].confidence*100:.0f}%</b>'
+                f'{(" · " + html.escape(p["ratings"].warning)) if p["ratings"].warning else ""}.</div>',
+                unsafe_allow_html=True,
+            )
 
-            # Barra visible de cuotas reales (sin expander)
             o1, ox, o2 = p["cur_1x2"]
             c1, cx, c2 = p["close_1x2"]
             open_1_val = o_rec.get("open_1")
             open_1_txt = f"{open_1_val:.2f}" if open_1_val else "—"
             close_1_txt = f"{c1:.2f}" if c1 else "—"
             cur_1x2_txt = f"{o1:.2f} / {ox:.2f} / {o2:.2f}" if p["has_real_1x2"] else "SIN CUOTA"
-            nv_txt = (
-                f"{p['nv_1x2'][0]*100:.0f}% / {p['nv_1x2'][1]*100:.0f}% / {p['nv_1x2'][2]*100:.0f}%"
-                if p["nv_1x2"]
-                else "Sin cuota real"
-            )
+            nv_txt = f"{p['nv_1x2'][0]*100:.0f}% / {p['nv_1x2'][1]*100:.0f}% / {p['nv_1x2'][2]*100:.0f}%" if p["nv_1x2"] else "Sin cuota real"
             clv_txt = f"{p['clv_pct']:+.1f}%" if p["clv_pct"] is not None else "N/D"
             ev_pick_txt = f"{p['pick_ev']*100:+.1f}%" if p["pick_ev"] is not None else "N/D"
-            prob_pick_txt = f"{p['pick_prob']*100:.1f}%"
-            stake_pick_txt = f"{p['pick_stake']:.2f}%"
 
             st.markdown(
                 f'<div class="odds-strip">'
                 f'<div class="odds-box"><div class="odds-box-lbl">Cuota 1X2 Actual</div><div class="odds-box-val">{cur_1x2_txt}</div><div class="odds-box-sub">No-Vig: {nv_txt}</div></div>'
                 f'<div class="odds-box"><div class="odds-box-lbl">Apertura 1</div><div class="odds-box-val">{open_1_txt}</div><div class="odds-box-sub">Cierre 1: {close_1_txt}</div></div>'
-                f'<div class="odds-box"><div class="odds-box-lbl">CLV Pick</div><div class="odds-box-val">{clv_txt}</div><div class="odds-box-sub">Kelly 0.25x: {stake_pick_txt}</div></div>'
-                f'<div class="odds-box"><div class="odds-box-lbl">EV Pick</div><div class="odds-box-val">{ev_pick_txt}</div><div class="odds-box-sub">Prob: {prob_pick_txt}</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">CLV Pick</div><div class="odds-box-val">{clv_txt}</div><div class="odds-box-sub">Kelly 0.25x: {p["pick_stake"]:.2f}%</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">EV Pick</div><div class="odds-box-val">{ev_pick_txt}</div><div class="odds-box-sub">Prob: {p["pick_prob"]*100:.1f}%</div></div>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
 
-            # Carga rápida directa de cuotas reales
             q1, qx, q2, q_over, q_btts, q_save = st.columns([1, 1, 1, 1, 1, 1])
             in_1 = q1.number_input("1", min_value=0.0, value=float(o_rec.get("odds_1") or 0.0), step=0.05, key=f"q1_{sel['key']}")
             in_x = qx.number_input("X", min_value=0.0, value=float(o_rec.get("odds_x") or 0.0), step=0.05, key=f"qx_{sel['key']}")
@@ -977,10 +1031,8 @@ def main() -> None:
             in_b = q_btts.number_input("BTTS", min_value=0.0, value=float(o_rec.get("odds_btts") or 0.0), step=0.05, key=f"qb_{sel['key']}")
             if q_save.button("Aplicar", key=f"qs_{sel['key']}", use_container_width=True):
                 st.session_state.odds_overrides[sel["key"]] = {
-                    "odds_1": in_1 if in_1 > 1.0 else None,
-                    "odds_x": in_x if in_x > 1.0 else None,
-                    "odds_2": in_2 if in_2 > 1.0 else None,
-                    "odds_over_25": in_o if in_o > 1.0 else None,
+                    "odds_1": in_1 if in_1 > 1.0 else None, "odds_x": in_x if in_x > 1.0 else None,
+                    "odds_2": in_2 if in_2 > 1.0 else None, "odds_over_25": in_o if in_o > 1.0 else None,
                     "odds_btts": in_b if in_b > 1.0 else None,
                 }
                 st.rerun()
@@ -993,7 +1045,7 @@ def main() -> None:
             )
 
             pct_h, pct_d, pct_a = p["p_home"] * 100, p["p_draw"] * 100, p["p_away"] * 100
-            st.markdown(f'<div class="prob-bar"><div class="prob-seg" style="width:{max(pct_h,8):.1f}%;background:#2563eb;">{pct_h:.0f}%</div><div class="prob-seg" style="width:{max(pct_d,8):.1f}%;background:#475569;">{pct_d:.0f}%</div><div class="prob-seg" style="width:{max(pct_a,8):.1f}%;background:#ea580c;">{pct_a:.0f}%</div></div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="prob-bar"><div class="prob-seg" style="width:{max(pct_h,8):.1f}%;background:#2563eb;">1: {pct_h:.0f}%</div><div class="prob-seg" style="width:{max(pct_d,8):.1f}%;background:#475569;">X: {pct_d:.0f}%</div><div class="prob-seg" style="width:{max(pct_a,8):.1f}%;background:#ea580c;">2: {pct_a:.0f}%</div></div>', unsafe_allow_html=True)
 
             oc_cols = st.columns(3)
             for idx_c, c in enumerate(p["cards"]):
@@ -1008,7 +1060,7 @@ def main() -> None:
                         ev_html = f'<span class="{ev_cls}">{c["ev"]*100:+.1f}%</span>'
                     st.markdown(
                         f'<div class="val-card{" best-val" if is_best else ""}">'
-                        f'{"<div class=best-tag>MAYOR PROB.</div>" if is_best else ""}'
+                        f'{"<div class=best-tag>MAYOR PROB. 1X2</div>" if is_best else ""}'
                         f'<div style="font-weight:800;font-size:14px;color:#fff;">{html.escape(c["label"])}</div>'
                         f'<div class="val-line"><span>Modelo</span><strong>{c["p_model"]*100:.1f}%</strong></div>'
                         f'<div class="val-line"><span>No-Vig</span><strong>{nv_card_txt}</strong></div>'
@@ -1017,7 +1069,21 @@ def main() -> None:
                         unsafe_allow_html=True,
                     )
 
-            st.markdown("**Tabla multi-mercado (cuotas reales + Kelly 0.25x)**")
+            # Bloque H2H visible
+            h2h_sum = p["h2h_summary"]
+            h2h_meta = f"Promedio goles: {h2h_sum['avg_goals']:.2f} · BTTS: {h2h_sum['btts_pct']:.0f}%" if h2h_sum["avg_goals"] is not None else "Sin cruces previos en base"
+            st.markdown(f"**Historial H2H directo ({h2h_sum['n']} partidos — {h2h_meta})**")
+            if p["h2h_list"]:
+                rows_html = "".join(
+                    f'<div class="h2h-row"><span>{html.escape(it["date"] or "—")}</span>'
+                    f'<span><b>{html.escape(it["home"])} {it["home_goals"]} - {it["away_goals"]} {html.escape(it["away"])}</b></span></div>'
+                    for it in p["h2h_list"]
+                )
+                st.markdown(f'<div class="form-card">{rows_html}</div>', unsafe_allow_html=True)
+            else:
+                st.caption("Sin enfrentamientos directos cargados para este cruce (puedes subir CSV/JSON en la barra lateral).")
+
+            st.markdown("**Tabla multi-mercado (1X2, Hándicap, Goles O/U, BTTS, Córners/Tarjetas est.)**")
             st.dataframe(pd.DataFrame(p["multi_rows"]), hide_index=True, use_container_width=True)
 
             st.markdown("**Heatmap de marcadores Poisson (% probabilidad)**")
@@ -1042,7 +1108,7 @@ def main() -> None:
                     st.markdown(
                         f'<div class="feat-card{act}">{render_badges(item["pred"]["tags"])}<div class="feat-league">{html.escape(item["comp"])}</div>'
                         f'<div class="feat-team"><span>{html.escape(item["h"])}</span></div><div class="feat-team"><span>{html.escape(item["a"])}</span></div>'
-                        f'<div class="feat-foot"><span>{html.escape(item["time_lbl"])}</span><span>CONSULTAR →</span></div></div>',
+                        f'<div class="feat-foot"><span>{html.escape(item["pred"]["pick_label"])}</span><span>{html.escape(item["time_lbl"])}</span></div></div>',
                         unsafe_allow_html=True,
                     )
                     if st.button(f"Analizar #{idx_f+1}", key=f"f_{item['key']}", use_container_width=True):
