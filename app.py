@@ -591,8 +591,12 @@ def fetch_h2h_last_5(home_team: str, away_team: str, df_comp: pd.DataFrame, df_c
 
 def compute_ratings(df: pd.DataFrame, home_team: str, away_team: str, is_cup: bool, inj_h: float, inj_a: float, weather: str) -> MatchRatings:
     if df is None or len(df) < 10:
-        return MatchRatings((1.15, 1.15) if is_cup else (1.25, 1.05), 0, 0.15, "DATOS LIMITADOS: historial neutral") if False else MatchRatings(
-            1.15 if is_cup else 1.25, 1.15 if is_cup else 1.05, 0, 0.15, "DATOS LIMITADOS: historial neutral"
+        return MatchRatings(
+            1.15 if is_cup else 1.25,
+            1.15 if is_cup else 1.05,
+            0,
+            0.15,
+            "DATOS LIMITADOS: historial neutral",
         )
     df_s = df.sort_values("date").reset_index(drop=True) if "date" in df.columns else df.copy()
     n = len(df_s)
@@ -940,14 +944,26 @@ def main() -> None:
             # Barra visible de cuotas reales (sin expander)
             o1, ox, o2 = p["cur_1x2"]
             c1, cx, c2 = p["close_1x2"]
-            nv_txt = f"{p['nv_1x2'][0]*100:.0f}% / {p['nv_1x2'][1]*100:.0f}% / {p['nv_1x2'][2]*100:.0f}%" if p["nv_1x2"] else "Sin cuota real"
+            open_1_val = o_rec.get("open_1")
+            open_1_txt = f"{open_1_val:.2f}" if open_1_val else "—"
+            close_1_txt = f"{c1:.2f}" if c1 else "—"
+            cur_1x2_txt = f"{o1:.2f} / {ox:.2f} / {o2:.2f}" if p["has_real_1x2"] else "SIN CUOTA"
+            nv_txt = (
+                f"{p['nv_1x2'][0]*100:.0f}% / {p['nv_1x2'][1]*100:.0f}% / {p['nv_1x2'][2]*100:.0f}%"
+                if p["nv_1x2"]
+                else "Sin cuota real"
+            )
             clv_txt = f"{p['clv_pct']:+.1f}%" if p["clv_pct"] is not None else "N/D"
+            ev_pick_txt = f"{p['pick_ev']*100:+.1f}%" if p["pick_ev"] is not None else "N/D"
+            prob_pick_txt = f"{p['pick_prob']*100:.1f}%"
+            stake_pick_txt = f"{p['pick_stake']:.2f}%"
+
             st.markdown(
                 f'<div class="odds-strip">'
-                f'<div class="odds-box"><div class="odds-box-lbl">Cuota 1X2 Actual</div><div class="odds-box-val">{(f"{o1:.2f} / {ox:.2f} / {o2:.2f}") if p["has_real_1x2"] else "SIN CUOTA"}</div><div class="odds-box-sub">No-Vig: {nv_txt}</div></div>'
-                f'<div class="odds-box"><div class="odds-box-lbl">Apertura 1</div><div class="odds-box-val">{f"{o_rec.get(\"open_1\"):.2f}" if o_rec.get("open_1") else "—"}</div><div class="odds-box-sub">Cierre 1: {f"{c1:.2f}" if c1 else "—"}</div></div>'
-                f'<div class="odds-box"><div class="odds-box-lbl">CLV Pick</div><div class="odds-box-val">{clv_txt}</div><div class="odds-box-sub">Kelly 0.25x: {p["pick_stake"]:.2f}%</div></div>'
-                f'<div class="odds-box"><div class="odds-box-lbl">EV Pick</div><div class="odds-box-val">{f"{p[\"pick_ev\"]*100:+.1f}%" if p["pick_ev"] is not None else "N/D"}</div><div class="odds-box-sub">Prob: {p["pick_prob"]*100:.1f}%</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">Cuota 1X2 Actual</div><div class="odds-box-val">{cur_1x2_txt}</div><div class="odds-box-sub">No-Vig: {nv_txt}</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">Apertura 1</div><div class="odds-box-val">{open_1_txt}</div><div class="odds-box-sub">Cierre 1: {close_1_txt}</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">CLV Pick</div><div class="odds-box-val">{clv_txt}</div><div class="odds-box-sub">Kelly 0.25x: {stake_pick_txt}</div></div>'
+                f'<div class="odds-box"><div class="odds-box-lbl">EV Pick</div><div class="odds-box-val">{ev_pick_txt}</div><div class="odds-box-sub">Prob: {prob_pick_txt}</div></div>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
@@ -983,14 +999,20 @@ def main() -> None:
             for idx_c, c in enumerate(p["cards"]):
                 with oc_cols[idx_c]:
                     is_best = idx_c == p["best_idx"]
-                    ev_html = '<span class="ev-pill-na">SIN CUOTA REAL</span>' if c["ev"] is None else f'<span class="{"ev-pill-pos" if c["ev"] >= 0 else "ev-pill-neg"}">{c["ev"]*100:+.1f}%</span>'
+                    nv_card_txt = f"{c['p_novig']*100:.1f}%" if c["p_novig"] else "N/D"
+                    od_card_txt = f"{c['odds']:.2f}" if c["odds"] else "—"
+                    if c["ev"] is None:
+                        ev_html = '<span class="ev-pill-na">SIN CUOTA REAL</span>'
+                    else:
+                        ev_cls = "ev-pill-pos" if c["ev"] >= 0 else "ev-pill-neg"
+                        ev_html = f'<span class="{ev_cls}">{c["ev"]*100:+.1f}%</span>'
                     st.markdown(
                         f'<div class="val-card{" best-val" if is_best else ""}">'
                         f'{"<div class=best-tag>MAYOR PROB.</div>" if is_best else ""}'
                         f'<div style="font-weight:800;font-size:14px;color:#fff;">{html.escape(c["label"])}</div>'
                         f'<div class="val-line"><span>Modelo</span><strong>{c["p_model"]*100:.1f}%</strong></div>'
-                        f'<div class="val-line"><span>No-Vig</span><strong>{f"{c[\"p_novig\"]*100:.1f}%" if c["p_novig"] else "N/D"}</strong></div>'
-                        f'<div class="val-line"><span>Cuota</span><strong>{f"{c[\"odds\"]:.2f}" if c["odds"] else "—"}</strong></div>'
+                        f'<div class="val-line"><span>No-Vig</span><strong>{nv_card_txt}</strong></div>'
+                        f'<div class="val-line"><span>Cuota</span><strong>{od_card_txt}</strong></div>'
                         f'<div class="val-line"><span>EV REAL</span>{ev_html}</div></div>',
                         unsafe_allow_html=True,
                     )
